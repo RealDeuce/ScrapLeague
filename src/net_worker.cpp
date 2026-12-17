@@ -694,14 +694,17 @@ static void dispatch(Database &db,const Site &site,const MailSettings &settings)
         require(identity.size()==1,"missing local board number or League ID");
         auto filename=packet_name(integer(identity[0][0]),integer(row[0]),text(identity[0][1]));
         auto path=(std::filesystem::canonical(settings.outbound)/filename).string();
-        if(settings.mailer!="NONE") require(path.size()<=71,"outbound attachment path exceeds FTN's 71-byte limit");
+        const bool binkley=settings.mailer=="BINKLEY";
+        if(settings.mailer!="NONE") {
+            auto limit=ftn_path_limit(binkley);
+            require(path.size()<=limit,"outbound attachment path exceeds "+std::to_string(limit)+" bytes for "+settings.mailer);
+        }
         publish(path,payload);
         if(settings.mailer=="NONE") {
             std::cout<<text(row[1])<<" "<<path<<std::endl;
             require(std::cout.good(),"cannot write outbound packet route");
         } else {
-            int rc=ftn_attach(site.local.c_str(),text(row[1]).c_str(),settings.netmail.c_str(),path.c_str(),
-                              settings.mailer=="KFS");
+            int rc=ftn_attach(site.local.c_str(),text(row[1]).c_str(),settings.netmail.c_str(),path.c_str(),binkley);
             require(rc==SQLITE_OK,std::string("queueing FTN attachment: ")+sqlite3_errstr(rc));
         }
         db.query("DELETE FROM net_sent WHERE id=?",{row[0]});
@@ -807,7 +810,7 @@ int worker(int argc,char **argv)
     if(cmd=="run") {
         if(argc==6) {
             if(sqlite3_stricmp(argv[5],"NONE")==0) settings={argv[3],argv[4],"",true,"NONE"};
-            else settings={argv[3],argv[4],argv[5],false,"MSG"};
+            else settings={argv[3],argv[4],argv[5],false,"FRONTDOOR"};
         } else {
             sqlite3 *raw=nullptr;
             int rc=open_directory(&raw);

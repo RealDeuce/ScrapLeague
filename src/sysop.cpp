@@ -114,6 +114,13 @@ std::string create_league_file(Database &dir,const std::string &name)
     }
 }
 
+std::string outbound_label(const std::string &mailer)
+{
+    if(mailer=="FRONTDOOR") return "FrontDoor/Attach";
+    if(mailer=="BINKLEY") return "Binkley";
+    return "None";
+}
+
 void configure_mail(Database &dir)
 {
     heading("FTN mail for this BBS");
@@ -146,20 +153,20 @@ void configure_mail(Database &dir)
             require(direct.size()==1 && direct.find_first_of("YyNn")!=direct.npos,"choose Y or N");
             settings.direct=direct=="Y" || direct=="y";
         }
-        std::cout<<"\n";
-        item("M","MSG   Write a file-attach .msg for each outbound packet");
-        item("K","KFS   File-attach .msg with FLAGS KFS (delete file after sending)");
-        item("N","NONE  Leave outbound packets for your automation");
-        auto choice=prompt("Outbound mailer ["+settings.mailer+"]");
+        std::cout<<"\nBoth .msg options request packet deletion after successful delivery.\n\n";
+        item("F","FrontDoor/Attach   .msg with FLAGS KFS in the message body");
+        item("B","Binkley            .msg with ^ before the path in the subject");
+        item("N","None               Leave packets for your automation");
+        auto choice=prompt("Outbound mailer ["+outbound_label(settings.mailer)+"]");
         if(!choice.empty()) {
             for(char &c:choice) c=char(std::toupper(static_cast<unsigned char>(c)));
-            if(choice=="M" || choice=="MSG") settings.mailer="MSG";
-            else if(choice=="K" || choice=="KFS") settings.mailer="KFS";
+            if(choice=="F" || choice=="FRONTDOOR" || choice=="ATTACH" || choice=="FRONTDOOR/ATTACH") settings.mailer="FRONTDOOR";
+            else if(choice=="B" || choice=="BINKLEY") settings.mailer="BINKLEY";
             else if(choice=="N" || choice=="NONE") settings.mailer="NONE";
-            else throw std::runtime_error("choose MSG, KFS or NONE");
+            else throw std::runtime_error("choose F, B or N");
         }
     }
-    dir.query("INSERT INTO mail_settings VALUES(1,stored_path(?),stored_path(?),"
+    dir.query("INSERT INTO ftn_settings VALUES(1,stored_path(?),stored_path(?),"
               "CASE WHEN ?3<>'' THEN stored_path(?3) END,?4,?5) ON CONFLICT(id) DO UPDATE SET "
               "inbound=excluded.inbound,outbound=excluded.outbound,netmail=excluded.netmail,"
               "direct=excluded.direct,mailer=excluded.mailer",
@@ -311,7 +318,7 @@ void league_menu(Database &dir,const std::string &selected)
         std::cout<<(mode==MEMBER ? "Member BBS" : mode==HUB ? "League hub" : "Local league")
                  <<"   |   "<<(current ? "Season "+std::to_string(current) : "Preseason")<<"\n"<<safe(path)<<"\n\n";
         if(mode==HUB) std::cout<<"Board directory: "<<safe(nodes_path(path))<<"\n\n";
-        if(mode!=STANDALONE && dir.query("SELECT 1 FROM mail_settings").empty())
+        if(mode!=STANDALONE && dir.query("SELECT 1 FROM ftn_settings").empty())
             std::cout<<"Set FTN mail directories with [M] in the league directory.\n\n";
         item("R","Remove a team");
         if(mode!=MEMBER && current) item("F","Force a new season");
@@ -384,8 +391,8 @@ int console(int argc,char **argv)
             auto mail=mail_settings(dir);
             std::string delivery="FTN mail directories and delivery";
             if(!mail.inbound.empty()) {
-                delivery+=mail.direct ? "  (direct pickup" : "  (.msg required";
-                delivery+=", send "+mail.mailer+")";
+                delivery=mail.direct ? "FTN mail (direct pickup" : "FTN mail (.msg required";
+                delivery+=", outbound "+outbound_label(mail.mailer)+")";
             }
             item("M",delivery);
             item("E","Register an existing database");

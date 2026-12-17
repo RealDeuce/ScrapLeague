@@ -435,11 +435,16 @@ def transport(source,dest):
         msg=bytearray(path.read_bytes())
         flags=int.from_bytes(msg[186:188],"little")
         if not flags&0x100: continue
-        attachment=Path(os.fsdecode(bytes(msg[72:144]).split(b"\0")[0]))
+        subject=bytes(msg[72:144]).split(b"\0")[0]
+        attachment=Path(os.fsdecode(subject[1:] if subject.startswith(b"^") else subject))
         payload=attachment.read_bytes()
         packet=json.loads(payload[12:12+int.from_bytes(payload[8:12],"little")])
-        assert msg[72:144].split(b"\0")[0]==os.fsencode(source/"o"/attachment.name)
+        prefix=b"" if packet["source"]==hub else b"^"
+        assert subject==prefix+os.fsencode(source/"o"/attachment.name)
         assert msg[190:].split(b"\r").count(b"\x01FLAGS KFS")==int(packet["source"]==hub)
+        if prefix:
+            # An incoming subject can retain the caret but lose the sender's path.
+            msg[72:144]=(prefix+os.fsencode(attachment.name)).ljust(72,b"\0")
         local=dest/"in"/attachment.name.lower()
         local.write_bytes(payload)
         # Exercise both complete stored headers and tossers that only
@@ -461,7 +466,7 @@ with tempfile.TemporaryDirectory(prefix="sl-cycle-") as tmp:
         for d in ("in","m","o"): (board/d).mkdir()
         setup(board,addr)
         os.environ["SCRAP_LEAGUE_CONFIG"]=str(board/"sysop.db")
-        options="y\nk\n" if board==h else "\n\n"
+        options="y\nf\n" if board==h else "\nb\n"
         subprocess.run([sysop],cwd=board,input="e\nwinter\nboard.db\nq\nm\nin\no\nm\n"+options+"q\n",
                        text=True,capture_output=True,check=True,timeout=10)
     with login(m,signup=True): pass
@@ -576,3 +581,30 @@ with tempfile.TemporaryDirectory(prefix="sl-direct-") as tmp:
     delivered.write_bytes(reply.read_bytes())
     command("run",m/"board.db",m/"in",m/out,"NONE")
     assert not delivered.exists() and query(m,"SELECT source FROM net_seen")==[(hub,)]
+
+# A 71-byte path fits a FrontDoor subject, but the Binkley caret takes a byte.
+with tempfile.TemporaryDirectory(prefix="sl-len-") as tmp:
+    board=Path(tmp).resolve()
+    for d in ("in","m"): (board/d).mkdir()
+    setup(board,remote)
+    os.environ["SCRAP_LEAGUE_CONFIG"]=str(board/"sysop.db")
+    def configure_outbound(length,mailer,register=False):
+        name="SW010001.WIN"
+        out="x"*(length-len(os.fsencode(board/name))-1)
+        (board/out).mkdir(exist_ok=True)
+        keys="e\nwinter\nboard.db\nq\n" if register else ""
+        subprocess.run([sysop],cwd=board,input=keys+f"m\nin\n{out}\nm\nn\n{mailer}\nq\n",
+                       text=True,capture_output=True,check=True,timeout=10)
+        return board/out
+    for limit,mailer,prefix in [(70,"BINKLEY",b"^"),(71,"FRONTDOOR",b"")]:
+        if not prefix: command("resubmit",board/"board.db")
+        rejected=configure_outbound(limit+1,mailer,register=bool(prefix))
+        cycle(board,success=False)
+        assert not list(rejected.iterdir()) and not list((board/"m").iterdir())
+        accepted=configure_outbound(limit,mailer)
+        cycle(board)
+        msg,=(board/"m").glob("*.msg")
+        packet,=accepted.iterdir()
+        assert msg.read_bytes()[72:144]==prefix+os.fsencode(packet)+b"\0"
+        msg.unlink()
+        packet.unlink()

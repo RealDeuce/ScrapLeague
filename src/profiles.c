@@ -74,8 +74,8 @@ int open_directory(sqlite3 **db)
     return sqlite3_exec(*db,
         "CREATE TABLE IF NOT EXISTS leagues(name TEXT PRIMARY KEY COLLATE NOCASE,path TEXT UNIQUE NOT NULL);"
         "CREATE TABLE IF NOT EXISTS routes(path TEXT PRIMARY KEY,local TEXT,hub TEXT,channel TEXT);"
-        "CREATE TABLE IF NOT EXISTS mail_settings(id INTEGER PRIMARY KEY CHECK(id=1),inbound TEXT NOT NULL,outbound TEXT NOT NULL,netmail TEXT,"
-        " direct INTEGER NOT NULL CHECK(direct IN (0,1)),mailer TEXT NOT NULL CHECK(mailer IN ('MSG','KFS','NONE')),"
+        "CREATE TABLE IF NOT EXISTS ftn_settings(id INTEGER PRIMARY KEY CHECK(id=1),inbound TEXT NOT NULL,outbound TEXT NOT NULL,netmail TEXT,"
+        " direct INTEGER NOT NULL CHECK(direct IN (0,1)),mailer TEXT NOT NULL CHECK(mailer IN ('FRONTDOOR','BINKLEY','NONE')),"
         " CHECK(netmail IS NOT NULL OR (direct=1 AND mailer='NONE')));"
         "CREATE TABLE IF NOT EXISTS bans(login TEXT PRIMARY KEY COLLATE NOCASE);"
         "CREATE TABLE IF NOT EXISTS removals(login TEXT COLLATE NOCASE,path TEXT,PRIMARY KEY(login,path));",

@@ -75,15 +75,17 @@ If your tosser delivers only the game files, answer **Y** to accept packets with
 
 Direct pickup checks the League ID, destination, sender address, registered board number, filename and rules version. A loose packet supplies its own sender address, so the worker cannot independently confirm its origin. Only allow trusted deliveries into the inbound folder. Stage transfers under a temporary name and rename them when complete. Keep private packets outside caller-accessible areas.
 
-Choose how to send packets independently of inbound pickup.
+Choose the outbound mailer independently of inbound pickup. Both file-attach modes write a numbered `.msg` and ask the mailer to delete the packet after successful transmission. Choose the convention your mailer or packer understands.
 
-| Outbound choice | What the worker writes |
+| Outbound mailer | What the worker writes |
 | --- | --- |
-| **M — MSG** (default) | A packet and a numbered file-attach `.msg` with the absolute packet path in its subject. |
-| **K — KFS** | The same files with a `FLAGS KFS` control line in the message body. A compatible mailer deletes the packet after successful transmission under [FSC-0053](http://ftsc.org/docs/fsc-0053.002). The subject remains the plain path, with no `^` prefix. |
-| **N — NONE** | Only the packet. Your automation handles delivery and removal. |
+| **F — FrontDoor/Attach** (default) | The absolute packet path in the subject and a [`FLAGS KFS` control line](http://ftsc.org/docs/fsc-0053.002) in the body. |
+| **B — Binkley** | A `^` before the absolute packet path in the subject, with no `FLAGS KFS`. |
+| **N — None** | Only the packet. Your automation handles delivery and removal. |
 
-If you never use `.msg` files, enter **NONE** at the netmail directory prompt. This selects direct pickup and **NONE** outbound together.
+For a [Binkley-style outbound](http://ftsc.org/docs/fts-5005.003), your packer converts the file-attach message into a flow-file entry. Scrap League does not write `.flo` files directly.
+
+If you never use `.msg` files, enter **NONE** at the netmail directory prompt. This selects direct pickup and **None** outbound together.
 
 Add one command per league to your polling job, for example every 15 minutes before polling the other boards.
 
@@ -93,13 +95,13 @@ scrap-net --league winter run
 
 The worker imports waiting packets, plays due games and playoffs on the hub, and dispatches replies or local submissions. It runs normally before kickoff. Successful imports are removed after commit. Rejected or incomplete deliveries stay in place for retry. The worker reports errors with a nonzero exit status while continuing to process other deliveries. Ordinary netmail and other leagues’ packets stay in their queues.
 
-With **NONE** outbound, standard output lists each newly dispatched packet as the destination FTN address, one space, then the absolute path. Split only at the first space. For example, a hub might print `777:777/2 D:\SCRAP\OUTBOUND\SW000001.WIN`. Save these lines for your delivery job even when another packet failed. Later runs leave previously dispatched files alone. The packet header also contains the `dest` address.
+With **None** outbound, standard output lists each newly dispatched packet as the destination FTN address, one space, then the absolute path. Split only at the first space. For example, a hub might print `777:777/2 D:\SCRAP\OUTBOUND\SW000001.WIN`. Save these lines for your delivery job even when another packet failed. Later runs leave previously dispatched files alone. The packet header also contains the `dest` address.
 
 For example, `SW010001.WIN` is board 1’s first packet in league `WIN`. The two characters after `SW` encode the sender number in base 36. The next four encode its sequence. Each position can use all 36 letters and digits. A retry keeps its original name. The sender stops at sequence 1,679,615 to prevent reuse. Keep each board’s league database and its sequence together when moving it. A restored older backup needs a sequence above the last one used before resuming mail.
 
-For **MSG** and **KFS**, the 72-byte FTN subject holds up to 71 bytes of absolute attachment pathname plus its terminating zero. With a three-character League ID, allow at most 59 bytes for the outbound directory including its trailing separator. **NONE** has no FTN subject limit.
+The 72-byte subject reserves one byte for the terminator. **FrontDoor/Attach** allows a 71-byte absolute packet path. **Binkley** allows 70 bytes because of the `^`. With a three-character League ID, that leaves 59 or 58 bytes respectively for the outbound directory including its trailing separator. **None** has no FTN subject limit.
 
-For a one-time override, use `run INBOUND OUTBOUND NETMAIL` for standard file-attach mail in both directions or `run INBOUND OUTBOUND NONE` for direct pickup and packet-only output. Omit all three arguments to use the saved settings.
+For a one-time override, use `run INBOUND OUTBOUND NETMAIL` to require incoming netmail and send with **FrontDoor/Attach**, or `run INBOUND OUTBOUND NONE` for direct pickup and packet-only output. Omit all three arguments to use the saved settings.
 
 Joining through the console queues a board enrollment. The hub’s next `scrap-net --league NAME run` sends the scouting catalog and a separate attachment containing all available films for that BBS, even before its first coach joins. After enrollment, each run queues one film attachment per board with new games, containing only the games since its last queued film. A coach’s registration or lineup edit preserves that position. When a coach registers, the board queues a team join and the hub sends the updated schedule. Films can arrive before the schedule. Once both arrive, the league board links the film to its kickoff and shows the score. The public replay includes every turn. A team’s own board also receives the match-time lineup for its coach’s rule inspector.
 

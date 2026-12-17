@@ -81,10 +81,10 @@ bool ftn_packet_name(const char *path)
     return true;
 }
 
-int ftn_attach(const char *from, const char *to, const char *dir, const char *attachment, bool kfs)
+int ftn_attach(const char *from, const char *to, const char *dir, const char *attachment, bool binkley)
 {
     Address a, b;
-    if (!ftn_address(from, &a) || !ftn_address(to, &b) || strlen(attachment) > 71 || !*attachment ||
+    if (!ftn_address(from, &a) || !ftn_address(to, &b) || strlen(attachment) > ftn_path_limit(binkley) || !*attachment ||
         strpbrk(attachment, "\r\n") || strchr("^#!", *attachment))
         return SQLITE_MISMATCH;
     FILE *packet = fopen(attachment, "rb");
@@ -99,7 +99,9 @@ int ftn_attach(const char *from, const char *to, const char *dir, const char *at
     unsigned char h[190] = {0};
     memcpy(h, "Scrap League", 12);
     memcpy(h + 36, "Scrap League", 12);
-    memcpy(h + 72, attachment, strlen(attachment));
+    if (binkley)
+        h[72] = '^';
+    memcpy(h + 72 + (binkley ? 1 : 0), attachment, strlen(attachment));
     const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     time_t now = time(NULL);
@@ -133,7 +135,7 @@ int ftn_attach(const char *from, const char *to, const char *dir, const char *at
         fprintf(msg, "\001INTL %u:%u/%u %u:%u/%u\r", b.zone, b.net, b.node, a.zone, a.net, a.node) > 0 &&
         (!a.point || fprintf(msg, "\001FMPT %u\r", a.point) > 0) &&
         (!b.point || fprintf(msg, "\001TOPT %u\r", b.point) > 0) &&
-        (!kfs || fprintf(msg, "\001FLAGS KFS\r") > 0) &&
+        (binkley || fprintf(msg, "\001FLAGS KFS\r") > 0) &&
         fprintf(msg, "\001MSGID: %s %08x\r", from, tag) > 0 && fputc(0, msg) != EOF;
     if (fclose(msg) == 0 && wrote) {
         for (int i = 1; i < 2147483647; ++i) {

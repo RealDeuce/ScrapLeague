@@ -94,6 +94,7 @@ std::vector<InboundMail> inbound_mail(const MailSettings &settings,
             unsigned attr=word(h.data()+186);
             if(!(attr&0x10) || (attr&0x0108)) continue;
             auto subject=field(h.data()+72,72);
+            if(!subject.empty() && subject.front()=='^') subject.erase(0,1);
             auto name=upper(subject.substr(subject.find_last_of("/\\:")+1));
             if(!ftn_packet_name(name.c_str()) || name.substr(9)!=league) continue;
             // A bad or misaddressed envelope must never fall back to direct import.
