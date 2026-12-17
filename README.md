@@ -34,6 +34,18 @@ The top human teams on each board qualify for a single-elimination InterBBS cup.
 
 Start with one pitch, six robot parts, editable playbooks, a computer opponent, and repeatable exhibition matches with a replay you can step through. Playtest that small game for two weeks. On day fourteen, does a coach still spot something in a loss and want to change a rule before the next game? That is the first test of the six-month ambition.
 
+## Try the Windows build
+
+Sign in to GitHub and open the newest **main** run under [Build and test](https://github.com/RealDeuce/ScrapLeague/actions/workflows/ci.yml?query=branch%3Amain). Under **Artifacts**, download **ScrapLeague-Windows-x64**. Each new main run removes the previous download and publishes the next one after the Windows tests pass.
+
+Extract the ZIP into a writable directory. Run the following command in PowerShell from that directory.
+
+```powershell
+.\scrap-league.exe -LOCAL -USERNAME Wrench
+```
+
+The ZIP includes the door, sysop console, FTN worker, and their guides. The first local game creates its databases in the working directory.
+
 ## Build and play
 
 The prototype is a C11 door. It builds OpenDoors 6.3 from the existing

@@ -8,8 +8,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WINDOWS_PACKAGE: ScrapLeague-Windows-x64
+
 jobs:
+  expire-windows:
+    name: Remove previous Windows download
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Delete prior main builds of this package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts"
+          ids=$(gh api --paginate "$endpoint?name=$WINDOWS_PACKAGE&per_page=100" --jq '
+            .artifacts[] | select(.workflow_run.head_branch == "main") | .id')
+          for id in $ids; do
+            gh api --method DELETE "$endpoint/$id"
+          done
+
   test:
+    needs: expire-windows
+    if: "!cancelled() && needs.expire-windows.result != 'failure'"
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
@@ -19,15 +46,8 @@ jobs:
         include:
           - name: Linux (GCC)
             os: ubuntu-24.04
-            shell: bash
-            options: -DCMAKE_REQUIRE_FIND_PACKAGE_Python3=ON
-          - name: Windows (MinGW UCRT64)
-            os: windows-2025
-            shell: msys2 {0}
-            options: ''
-    defaults:
-      run:
-        shell: ${{ matrix.shell }}
+          - name: Windows (MSVC x64)
+            os: windows-2022
 
     steps:
       - uses: actions/checkout@v7
@@ -42,27 +62,72 @@ jobs:
           path: OpenDoors
           persist-credentials: false
 
-      - name: Set up MinGW and SQLite
-        if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: UCRT64
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-sqlite
-
-      - name: Configure
+      - name: Configure Linux
+        if: runner.os == 'Linux'
         run: >-
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=ON
           -DOPENDOORS_SOURCE_DIR=OpenDoors
-          ${{ matrix.options }}
+          -DCMAKE_REQUIRE_FIND_PACKAGE_Python3=ON
+
+      - name: Build static SQLite for MSVC
+        if: runner.os == 'Windows'
+        run: vcpkg install sqlite3:x64-windows-static
+
+      - name: Configure Windows
+        if: runner.os == 'Windows'
+        run: >-
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          -DBUILD_TESTING=ON
+          -DOPENDOORS_SOURCE_DIR=OpenDoors
+          "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DVCPKG_TARGET_TRIPLET=x64-windows-static
+          -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
 
       - name: Build
-        run: cmake --build build --parallel
+        run: cmake --build build --config Release --parallel
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure --no-tests=error
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Package and smoke-test the Windows door and utilities
+        if: runner.os == 'Windows'
+        run: |
+          $package = New-Item -ItemType Directory -Path package
+          foreach ($program in 'scrap-league', 'scrap-sysop', 'scrap-net') {
+            Copy-Item "build/Release/$program.exe" $package
+          }
+          Copy-Item docs/player.md, docs/sysop.md, docs/coordinator.md $package
+          Copy-Item OpenDoors/LICENSE package/OpenDoors-LICENSE.txt
+          $toolkit = git -C OpenDoors rev-parse HEAD
+          @"
+          Scrap League for Windows x64
+
+          Extract the ZIP into a writable folder. Open a terminal there and run
+          .\scrap-league.exe -LOCAL -USERNAME Wrench
+
+          See player.md for coaching and sysop.md for BBS setup.
+
+          https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
+          Includes OpenDoors (LGPL 2.1, see OpenDoors-LICENSE.txt).
+          https://github.com/RealDeuce/OpenDoors/tree/$toolkit
+          "@ | Set-Content package/README.txt
+
+          Set-Location $env:RUNNER_TEMP
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & "$package\scrap-league.exe" --maint
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$package\scrap-sysop.exe" --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$package\scrap-net.exe" --help
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Upload Windows download
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.WINDOWS_PACKAGE }}
+          path: package/
+          if-no-files-found: error
+          overwrite: true
