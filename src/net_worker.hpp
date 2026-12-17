@@ -44,6 +44,12 @@ public:
 private:
     sqlite3 *handle=nullptr;
 };
+struct MailSettings {
+    std::string inbound, outbound, netmail;
+    bool direct=false;
+    std::string mailer="MSG";
+};
+MailSettings mail_settings(Database &directory);
 std::string nodes_path(const std::string &database);
 bool reserved_local_database(const std::string &path);
 void initialize(Database &db,const std::string &local,const std::string &hub,const std::string &channel,const std::string &board);

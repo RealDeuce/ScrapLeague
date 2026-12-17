@@ -81,7 +81,7 @@ bool ftn_packet_name(const char *path)
     return true;
 }
 
-int ftn_attach(const char *from, const char *to, const char *dir, const char *attachment)
+int ftn_attach(const char *from, const char *to, const char *dir, const char *attachment, bool kfs)
 {
     Address a, b;
     if (!ftn_address(from, &a) || !ftn_address(to, &b) || strlen(attachment) > 71 || !*attachment ||
@@ -133,6 +133,7 @@ int ftn_attach(const char *from, const char *to, const char *dir, const char *at
         fprintf(msg, "\001INTL %u:%u/%u %u:%u/%u\r", b.zone, b.net, b.node, a.zone, a.net, a.node) > 0 &&
         (!a.point || fprintf(msg, "\001FMPT %u\r", a.point) > 0) &&
         (!b.point || fprintf(msg, "\001TOPT %u\r", b.point) > 0) &&
+        (!kfs || fprintf(msg, "\001FLAGS KFS\r") > 0) &&
         fprintf(msg, "\001MSGID: %s %08x\r", from, tag) > 0 && fputc(0, msg) != EOF;
     if (fclose(msg) == 0 && wrote) {
         for (int i = 1; i < 2147483647; ++i) {

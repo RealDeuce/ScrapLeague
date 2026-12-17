@@ -21,6 +21,7 @@ def command(*args, success=True):
     result=subprocess.run([worker,*map(str,args)],capture_output=True,timeout=20,
                           env={**os.environ, "PATH": ""})
     assert (result.returncode==0)==success,(args,result.stdout,result.stderr)
+    return result.stdout
 
 def setup(board,addr):
     number=(hub,remote,scout).index(addr)
@@ -426,7 +427,7 @@ with tempfile.TemporaryDirectory(prefix="slo-") as tmp:
 # plays due games, and exports the reply. Model only the FTN transport here.
 def cycle(board, success=True):
     os.environ["SCRAP_LEAGUE_CONFIG"]=str(board/"sysop.db")
-    command("--league","winter","run",success=success)
+    return command("--league","winter","run",success=success)
 
 def transport(source,dest):
     delivered=[]
@@ -437,6 +438,8 @@ def transport(source,dest):
         attachment=Path(os.fsdecode(bytes(msg[72:144]).split(b"\0")[0]))
         payload=attachment.read_bytes()
         packet=json.loads(payload[12:12+int.from_bytes(payload[8:12],"little")])
+        assert msg[72:144].split(b"\0")[0]==os.fsencode(source/"o"/attachment.name)
+        assert msg[190:].split(b"\r").count(b"\x01FLAGS KFS")==int(packet["source"]==hub)
         local=dest/"in"/attachment.name.lower()
         local.write_bytes(payload)
         # Exercise both complete stored headers and tossers that only
@@ -458,7 +461,8 @@ with tempfile.TemporaryDirectory(prefix="sl-cycle-") as tmp:
         for d in ("in","m","o"): (board/d).mkdir()
         setup(board,addr)
         os.environ["SCRAP_LEAGUE_CONFIG"]=str(board/"sysop.db")
-        subprocess.run([sysop],cwd=board,input="e\nwinter\nboard.db\nq\nm\nin\no\nm\nq\n",
+        options="y\nk\n" if board==h else "\n\n"
+        subprocess.run([sysop],cwd=board,input="e\nwinter\nboard.db\nq\nm\nin\no\nm\n"+options+"q\n",
                        text=True,capture_output=True,check=True,timeout=10)
     with login(m,signup=True): pass
     cycle(m)
@@ -490,8 +494,16 @@ with tempfile.TemporaryDirectory(prefix="sl-cycle-") as tmp:
     joinmsg.write_bytes(original)
     cycle(h)
     assert not joinmsg.exists()
-    transport(h,m)
+    replies=transport(h,m)
+    # The member's default settings require the envelope before accepting a file.
+    _,envelope,attachment=replies[0]
+    held=envelope.read_bytes()
+    envelope.unlink()
     cycle(m)
+    assert attachment.exists()
+    envelope.write_bytes(held)
+    cycle(m)
+    assert not attachment.exists()
     with login(m) as screen:
         screen("w","Next robot")
         screen("h","[Z] cancel.")
@@ -502,7 +514,9 @@ with tempfile.TemporaryDirectory(prefix="sl-cycle-") as tmp:
     ((config,msg,file),)=transport(m,h)
     assert config["kind"]=="config"
     team=config["body"]["team"]
-    kickoff=int(max(msg.stat().st_ctime,file.stat().st_ctime))+1
+    # Mixed pickup also accepts a packet from a tosser that discards the envelope.
+    msg.unlink()
+    kickoff=int(file.stat().st_ctime)+1
     with closing(sqlite3.connect(h/"board.db")) as db,db:
         club,=db.execute("SELECT id FROM clubs WHERE coach=?",(team,)).fetchone()
         game,=db.execute("SELECT id FROM season_games WHERE ? IN (home,away) ORDER BY kickoff LIMIT 1",(club,)).fetchone()
@@ -516,3 +530,49 @@ with tempfile.TemporaryDirectory(prefix="sl-cycle-") as tmp:
     cycle(m)
     assert query(m,"SELECT id,hg,ag FROM net_film")==query(h,"SELECT id,hg,ag FROM net_film")
     assert query(m,"SELECT * FROM player_totals ORDER BY 1,2,3,4,5")==query(h,"SELECT * FROM player_totals ORDER BY 1,2,3,4,5")
+
+# Direct pickup and distribution without any netmail directory. The FTN subject
+# length limit does not apply to this board's outbound paths.
+with tempfile.TemporaryDirectory(prefix="sl-direct-") as tmp:
+    h,m=(Path(tmp)/d for d in ("h","m"))
+    out="long outbound directory for direct game packet delivery"
+    for board,addr in ((h,hub),(m,remote)):
+        board.mkdir()
+        for d in ("in",out): (board/d).mkdir()
+        setup(board,addr)
+        os.environ["SCRAP_LEAGUE_CONFIG"]=str(board/"sysop.db")
+        subprocess.run([sysop],cwd=board,input=f"e\nwinter\nboard.db\nq\nm\nin\n{out}\nnone\nq\n",
+                       text=True,capture_output=True,check=True,timeout=10)
+    sent=m/out/"SW010001.WIN"
+    assert cycle(m).decode().splitlines()==[f"{hub} {sent}"]
+    assert not cycle(m) and sent.exists() and not list(m.rglob("*.msg"))
+    raw=sent.read_bytes()
+    packet=json.loads(raw[12:])
+    incoming=h/"in"/sent.name.lower()
+    other=incoming.with_suffix(".ICE")
+    other.write_bytes(raw)
+    incoming.write_bytes(raw[:10])
+    cycle(h,success=False)
+    assert incoming.exists() and not query(h,"SELECT * FROM net_peer")
+    # Reject a mismatched packet header, even with a valid registered filename.
+    for changes in (dict(source=scout),dict(dest=remote),dict(board=2),dict(league="ICE")):
+        header=json.dumps({**packet,**changes}).encode()
+        incoming.write_bytes(raw[:8]+len(header).to_bytes(4,"little")+header)
+        cycle(h,success=False)
+        assert incoming.exists() and not query(h,"SELECT * FROM net_seen")
+    unknown=h/"in"/"SWZZ0001.WIN"
+    unknown.write_bytes(raw)
+    incoming.write_bytes(raw)
+    result=cycle(h,success=False)
+    reply,=(h/out).iterdir()
+    assert result.decode().splitlines()==[f"{remote} {reply}"]
+    assert unknown.exists() and other.exists() and not incoming.exists()
+    assert query(h,"SELECT address FROM net_peer")==[(remote,)]
+    unknown.unlink()
+    incoming.write_bytes(raw)
+    assert not cycle(h) and not incoming.exists() and other.exists()
+    assert not list(h.rglob("*.msg"))
+    delivered=m/"in"/reply.name
+    delivered.write_bytes(reply.read_bytes())
+    command("run",m/"board.db",m/"in",m/out,"NONE")
+    assert not delivered.exists() and query(m,"SELECT source FROM net_seen")==[(hub,)]

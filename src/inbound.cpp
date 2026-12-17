@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <tuple>
 #include <sys/stat.h>
@@ -70,29 +71,34 @@ static void addresses(const Bytes &msg,Address &from,Address &to)
     }
 }
 
-std::vector<InboundMail> inbound_mail(const std::string &netmail,const std::string &inbound,
+std::vector<InboundMail> inbound_mail(const MailSettings &settings,
     const std::string &league,const std::string &local,const std::string &hub,bool &errors)
 {
     Address local_address;
     require(ftn_address(local.c_str(),&local_address),"invalid local FTN address");
     std::map<std::string,fs::path> files;
-    for(const auto &e:fs::directory_iterator(inbound)) {
+    for(const auto &e:fs::directory_iterator(settings.inbound)) {
         auto name=upper(e.path().filename().string());
         if(!ftn_packet_name(name.c_str()) || name.substr(9)!=league || !fs::is_regular_file(e.symlink_status())) continue;
         if(!files.emplace(name,e.path()).second) files[name].clear();
     }
     std::vector<InboundMail> mail;
-    for(const auto &e:fs::directory_iterator(netmail)) {
+    std::set<std::string> enveloped;
+    auto messages=settings.netmail.empty() ? fs::directory_iterator{} : fs::directory_iterator(settings.netmail);
+    for(const auto &e:messages) {
         if(upper(e.path().extension().string())!=".MSG" || !fs::is_regular_file(e.symlink_status())) continue;
         try {
             std::array<unsigned char,190> h;
             std::ifstream file(e.path(),std::ios::binary);
             if(!file.read(reinterpret_cast<char*>(h.data()),h.size())) continue;
             unsigned attr=word(h.data()+186);
-            if(!(attr&0x10) || (attr&0x0108) || upper(field(h.data()+36,36))!="SCRAP LEAGUE") continue;
+            if(!(attr&0x10) || (attr&0x0108)) continue;
             auto subject=field(h.data()+72,72);
             auto name=upper(subject.substr(subject.find_last_of("/\\:")+1));
             if(!ftn_packet_name(name.c_str()) || name.substr(9)!=league) continue;
+            // A bad or misaddressed envelope must never fall back to direct import.
+            enveloped.insert(name);
+            if(upper(field(h.data()+36,36))!="SCRAP LEAGUE") continue;
             auto msg=read_file(e.path().string());
             require(msg.size()>=191 && msg.back()==0 && std::equal(h.begin(),h.end(),msg.begin()),"incomplete netmail");
             Address from,to;
@@ -116,6 +122,19 @@ std::vector<InboundMail> inbound_mail(const std::string &netmail,const std::stri
             if(fs::exists(e.path())) { std::cerr<<e.path()<<": "<<err.what()<<"\n"; errors=true; }
         }
     }
+    if(settings.direct) {
+        for(const auto &[name,path]:files) {
+            if(enveloped.count(name)) continue;
+            try {
+                require(!path.empty(),"multiple inbound files named "+name);
+                mail.push_back({{},path,{},name,std::stoi(name.substr(2,2),nullptr,36),
+                                std::min(arrival(path),Integer(std::time(nullptr))),{}});
+            } catch(const std::exception &err) {
+                std::cerr<<name<<": "<<err.what()<<"\n";
+                errors=true;
+            }
+        }
+    }
     std::sort(mail.begin(),mail.end(),[](const InboundMail &a,const InboundMail &b){
         return std::tie(a.arrived,a.name,a.message)<std::tie(b.arrived,b.name,b.message);
     });
@@ -124,9 +143,10 @@ std::vector<InboundMail> inbound_mail(const std::string &netmail,const std::stri
 
 void retire_mail(const InboundMail &mail)
 {
-    // Numeric .msg slots can be reused by the tosser between transactions.
-    if(!fs::exists(mail.message) || read_file(mail.message.string())!=mail.message_bytes) return;
-    if(!mail.attachment.empty()) fs::remove(mail.attachment);
-    fs::remove(mail.message);
+    // Another delivery can replace a numbered message or packet between transactions.
+    const auto &path=mail.input_path();
+    if(!fs::exists(path) || read_file(path.string())!=mail.original) return;
+    if(!mail.message.empty() && !mail.attachment.empty()) fs::remove(mail.attachment);
+    fs::remove(path);
 }
 }

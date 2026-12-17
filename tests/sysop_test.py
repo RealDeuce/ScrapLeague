@@ -151,8 +151,8 @@ with tempfile.TemporaryDirectory(prefix="slop-") as tmp:
         board(path)
         for name in ("north","south"): create(path,name,kind,name[:2])
         call(worker,"--league","north","run",ok=False)
-        call(admin,keys="m\ni\no\nm\nq\n",cwd=path)
-        assert sql(path/"sysop.db","SELECT inbound,outbound,netmail FROM mail_paths")==[("i","o","m")]
+        call(admin,keys="m\ni\no\nm\n\n\nq\n",cwd=path)
+        assert sql(path/"sysop.db","SELECT inbound,outbound,netmail,direct,mailer FROM mail_settings")==[("i","o","m",0,"MSG")]
 
     # A second host can mount this BBS directory under another path.
     # Its launcher, mail directories and pending withdrawals all use that mount.

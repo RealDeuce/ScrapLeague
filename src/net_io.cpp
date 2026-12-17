@@ -34,6 +34,15 @@ const Bytes &bytes(const Value &v)
     require(std::holds_alternative<Bytes>(v),"expected binary data");
     return std::get<Bytes>(v);
 }
+MailSettings mail_settings(Database &directory)
+{
+    auto rows=directory.query("SELECT local_path(inbound),local_path(outbound),"
+        "CASE WHEN netmail IS NULL THEN '' ELSE local_path(netmail) END,direct,mailer FROM mail_settings WHERE id=1");
+    if(rows.empty()) return {};
+    const auto &r=rows.front();
+    return {text(r[0]),text(r[1]),text(r[2]),integer(r[3])!=0,text(r[4])};
+}
+
 bool reserved_local_database(const std::string &path)
 {
     namespace fs=std::filesystem;

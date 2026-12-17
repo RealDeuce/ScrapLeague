@@ -116,24 +116,54 @@ std::string create_league_file(Database &dir,const std::string &name)
 
 void configure_mail(Database &dir)
 {
-    heading("FTN mail directories for this BBS");
-    auto paths=dir.query("SELECT local_path(inbound),local_path(outbound),local_path(netmail) FROM mail_paths WHERE id=1");
-    std::string chosen[3];
-    const char *labels[]={"Inbound file attachments","Outbound file attachments","FTN netmail (.msg files)"};
+    heading("FTN mail for this BBS");
+    std::cout<<"Enter NONE for netmail to exchange packets without any .msg files.\n";
+    auto settings=mail_settings(dir);
+    const bool configured=!settings.inbound.empty();
+    const char *labels[]={"Inbound game packets","Outbound game packets","FTN netmail directory or NONE"};
+    std::string *paths[]={&settings.inbound,&settings.outbound,&settings.netmail};
     for(int i=0;i<3;++i) {
+        auto &path=*paths[i];
         std::string label=labels[i];
-        if(!paths.empty()) label+=" ["+safe(text(paths[0][i]))+"]";
+        if(configured) label+=" ["+(path.empty() ? "NONE" : safe(path))+"]";
         auto input=prompt(label);
         if(input.empty()) {
-            if(paths.empty()) return;
-            chosen[i]=text(paths[0][i]);
+            if(!configured) return;
+        } else if(i==2 && sqlite3_stricmp(input.c_str(),"NONE")==0) {
+            path.clear();
         } else {
             require(safe(input)==input && std::filesystem::is_directory(input),"choose an existing directory");
-            chosen[i]=std::filesystem::canonical(input).string();
+            path=std::filesystem::canonical(input).string();
         }
     }
-    dir.query("INSERT INTO mail_paths VALUES(1,stored_path(?),stored_path(?),stored_path(?)) ON CONFLICT(id) DO UPDATE SET "
-              "inbound=excluded.inbound,outbound=excluded.outbound,netmail=excluded.netmail",{chosen[0],chosen[1],chosen[2]});
+    if(settings.netmail.empty()) {
+        settings.direct=true;
+        settings.mailer="NONE";
+    } else {
+        auto direct=prompt(std::string("Also accept inbound packets without a .msg? Y/N [")+
+                           (settings.direct ? "Y]" : "N]"));
+        if(!direct.empty()) {
+            require(direct.size()==1 && direct.find_first_of("YyNn")!=direct.npos,"choose Y or N");
+            settings.direct=direct=="Y" || direct=="y";
+        }
+        std::cout<<"\n";
+        item("M","MSG   Write a file-attach .msg for each outbound packet");
+        item("K","KFS   File-attach .msg with FLAGS KFS (delete file after sending)");
+        item("N","NONE  Leave outbound packets for your automation");
+        auto choice=prompt("Outbound mailer ["+settings.mailer+"]");
+        if(!choice.empty()) {
+            for(char &c:choice) c=char(std::toupper(static_cast<unsigned char>(c)));
+            if(choice=="M" || choice=="MSG") settings.mailer="MSG";
+            else if(choice=="K" || choice=="KFS") settings.mailer="KFS";
+            else if(choice=="N" || choice=="NONE") settings.mailer="NONE";
+            else throw std::runtime_error("choose MSG, KFS or NONE");
+        }
+    }
+    dir.query("INSERT INTO mail_settings VALUES(1,stored_path(?),stored_path(?),"
+              "CASE WHEN ?3<>'' THEN stored_path(?3) END,?4,?5) ON CONFLICT(id) DO UPDATE SET "
+              "inbound=excluded.inbound,outbound=excluded.outbound,netmail=excluded.netmail,"
+              "direct=excluded.direct,mailer=excluded.mailer",
+              {settings.inbound,settings.outbound,settings.netmail,int(settings.direct),settings.mailer});
 }
 void add_league(Database &dir,std::string &selected,char mode)
 {
@@ -281,7 +311,7 @@ void league_menu(Database &dir,const std::string &selected)
         std::cout<<(mode==MEMBER ? "Member BBS" : mode==HUB ? "League hub" : "Local league")
                  <<"   |   "<<(current ? "Season "+std::to_string(current) : "Preseason")<<"\n"<<safe(path)<<"\n\n";
         if(mode==HUB) std::cout<<"Board directory: "<<safe(nodes_path(path))<<"\n\n";
-        if(mode!=STANDALONE && dir.query("SELECT 1 FROM mail_paths").empty())
+        if(mode!=STANDALONE && dir.query("SELECT 1 FROM mail_settings").empty())
             std::cout<<"Set FTN mail directories with [M] in the league directory.\n\n";
         item("R","Remove a team");
         if(mode!=MEMBER && current) item("F","Force a new season");
@@ -351,7 +381,13 @@ int console(int argc,char **argv)
             item("D","Create or name the default local league (used without --league)");
             item("L","Create local league");
             item("J","Join an InterBBS league"); item("H","Host an InterBBS league");
-            item("M","FTN mail directories for this BBS");
+            auto mail=mail_settings(dir);
+            std::string delivery="FTN mail directories and delivery";
+            if(!mail.inbound.empty()) {
+                delivery+=mail.direct ? "  (direct pickup" : "  (.msg required";
+                delivery+=", send "+mail.mailer+")";
+            }
+            item("M",delivery);
             item("E","Register an existing database");
             if(integer(dir.scalar("SELECT count(*) FROM removals"))) item("T","Retry pending board-wide removals");
             item("Q","Exit");

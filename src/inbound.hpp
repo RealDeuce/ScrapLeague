@@ -8,9 +8,10 @@ struct InboundMail {
     std::string sender, name;
     int board;
     Integer arrived;
-    Bytes message_bytes;
+    Bytes original;
+    const std::filesystem::path &input_path() const { return message.empty() ? attachment : message; }
 };
-std::vector<InboundMail> inbound_mail(const std::string &netmail,const std::string &inbound,
+std::vector<InboundMail> inbound_mail(const MailSettings &settings,
     const std::string &league,const std::string &local,const std::string &hub,bool &errors);
 void retire_mail(const InboundMail &mail);
 }

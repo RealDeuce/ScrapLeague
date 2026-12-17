@@ -645,19 +645,24 @@ static void receive(Database &db,const Site &site,const std::string &from,const 
 }
 // Each attachment is independent. A broken delivery stays in the inbound
 // spool, while other imports, games and outgoing replies can still commit.
-static std::vector<InboundMail> import_mail(Database &db,const Site &site,const std::string &netmail,
-                                             const std::string &inbound,bool &errors)
+static std::vector<InboundMail> import_mail(Database &db,const Site &site,const MailSettings &settings,bool &errors)
 {
     auto league=text(db.scalar("SELECT id FROM net_channel"));
     std::vector<InboundMail> imported;
-    for(auto &mail:inbound_mail(netmail,inbound,league,site.local,site.hub,errors)) {
+    for(auto &mail:inbound_mail(settings,league,site.local,site.hub,errors)) {
         db.exec("SAVEPOINT incoming");
         try {
+            if(mail.message.empty()) {
+                auto node=db.query("SELECT address FROM net_nodes WHERE number=?",{mail.board});
+                require(node.size()==1,"unregistered sender board");
+                mail.sender=text(node[0][0]);
+                mail.original=read_file(mail.attachment.string());
+            }
             auto receipt=db.query("SELECT id FROM net_imported WHERE source=? AND name=?",{mail.sender,mail.name});
             if(mail.attachment.empty()) {
                 require(!receipt.empty(),"waiting for attachment "+mail.name);
             } else {
-                auto packet=unpack(read_file(mail.attachment.string()));
+                auto packet=mail.message.empty() ? unpack(mail.original) : unpack(read_file(mail.attachment.string()));
                 auto header=fields(db,packet.header,{"id","board"});
                 require(integer(header[1])==mail.board,"filename and sender board number disagree");
                 require(receipt.empty() || receipt[0][0]==header[0],"packet filename reused");
@@ -666,7 +671,7 @@ static std::vector<InboundMail> import_mail(Database &db,const Site &site,const 
             }
         } catch(const std::exception &e) {
             db.exec("ROLLBACK TO incoming; RELEASE incoming");
-            std::cerr<<mail.message<<": "<<e.what()<<"\n";
+            std::cerr<<mail.input_path()<<": "<<e.what()<<"\n";
             errors=true;
             continue;
         }
@@ -675,7 +680,7 @@ static std::vector<InboundMail> import_mail(Database &db,const Site &site,const 
     }
     return imported;
 }
-static void dispatch(Database &db,const Site &site,const char *out,const char *mail)
+static void dispatch(Database &db,const Site &site,const MailSettings &settings)
 {
     for(;;) {
         db.exec("BEGIN IMMEDIATE");
@@ -688,11 +693,17 @@ static void dispatch(Database &db,const Site &site,const char *out,const char *m
         auto identity=db.query("SELECT number,id FROM net_nodes,net_channel WHERE address=?",{site.local});
         require(identity.size()==1,"missing local board number or League ID");
         auto filename=packet_name(integer(identity[0][0]),integer(row[0]),text(identity[0][1]));
-        auto path=(std::filesystem::canonical(out)/filename).string();
-        require(path.size()<=71,"outbound attachment path exceeds FTN's 71-byte limit");
+        auto path=(std::filesystem::canonical(settings.outbound)/filename).string();
+        if(settings.mailer!="NONE") require(path.size()<=71,"outbound attachment path exceeds FTN's 71-byte limit");
         publish(path,payload);
-        int rc=ftn_attach(site.local.c_str(),text(row[1]).c_str(),mail,path.c_str());
-        require(rc==SQLITE_OK,std::string("queueing FTN attachment: ")+sqlite3_errstr(rc));
+        if(settings.mailer=="NONE") {
+            std::cout<<text(row[1])<<" "<<path<<std::endl;
+            require(std::cout.good(),"cannot write outbound packet route");
+        } else {
+            int rc=ftn_attach(site.local.c_str(),text(row[1]).c_str(),settings.netmail.c_str(),path.c_str(),
+                              settings.mailer=="KFS");
+            require(rc==SQLITE_OK,std::string("queueing FTN attachment: ")+sqlite3_errstr(rc));
+        }
         db.query("DELETE FROM net_sent WHERE id=?",{row[0]});
         db.exec("COMMIT");
     }
@@ -737,7 +748,7 @@ static void usage()
 {
     std::cout<<"scrap-net --league NAME COMMAND [arguments]\n"
         "scrap-net COMMAND DATABASE [arguments]\n\n"
-        "  run [INBOUND OUTBOUND NETMAIL]       Process inbound mail, due games and outbound mail\n"
+        "  run [INBOUND OUTBOUND NETMAIL|NONE]  Process inbound mail, due games and outbound mail\n"
         "  resync MEMBER-ADDRESS                Hub: queue that board's full archive on the next run\n"
         "  resubmit                             Member: re-enroll and resend local teams' last submissions\n"
         "  receive SENDER ATTACHMENT            Import one attachment into the selected league\n"
@@ -792,22 +803,18 @@ int worker(int argc,char **argv)
     std::string cmd=argc>=2 ? argv[1] : "";
     if(!((argc==7 && cmd=="init") || (cmd=="run" && (argc==3 || argc==6)) || (cmd=="receive" && argc==5) ||
          (argc==4 && cmd=="resync") || (argc==3 && cmd=="resubmit"))) { usage(); return 2; }
-    std::string inbound,outbound,netmail;
+    MailSettings settings;
     if(cmd=="run") {
         if(argc==6) {
-            inbound=argv[3];
-            outbound=argv[4];
-            netmail=argv[5];
+            if(sqlite3_stricmp(argv[5],"NONE")==0) settings={argv[3],argv[4],"",true,"NONE"};
+            else settings={argv[3],argv[4],argv[5],false,"MSG"};
         } else {
             sqlite3 *raw=nullptr;
             int rc=open_directory(&raw);
             Database directory(raw);
             require(rc==SQLITE_OK,sqlite3_errstr(rc));
-            auto paths=directory.query("SELECT local_path(inbound),local_path(outbound),local_path(netmail) FROM mail_paths WHERE id=1");
-            require(!paths.empty(),"set FTN mail directories in scrap-sysop under [M]");
-            inbound=text(paths[0][0]);
-            outbound=text(paths[0][1]);
-            netmail=text(paths[0][2]);
+            settings=mail_settings(directory);
+            require(!settings.inbound.empty(),"set FTN mail directories in scrap-sysop under [M]");
         }
     }
     if(cmd=="init")
@@ -821,7 +828,7 @@ int worker(int argc,char **argv)
     if(site.central()) read_hub_nodes(db,site);
     bool errors=false;
     std::vector<InboundMail> imported;
-    if(cmd=="run") imported=import_mail(db,site,netmail,inbound,errors);
+    if(cmd=="run") imported=import_mail(db,site,settings,errors);
     if(cmd=="resync") {
         require(site.central(),"resync runs at the league hub");
         db.query("UPDATE net_peer SET cursor=0,catalog=NULL WHERE address=?",{argv[3]});
@@ -846,11 +853,11 @@ int worker(int argc,char **argv)
         if(!site.central()) write_member_nodes(db);
         for(const auto &mail:imported) {
             try { retire_mail(mail); }
-            catch(const std::exception &e) { std::cerr<<mail.message<<": "<<e.what()<<"\n"; errors=true; }
+            catch(const std::exception &e) { std::cerr<<mail.input_path()<<": "<<e.what()<<"\n"; errors=true; }
         }
         db.exec("COMMIT");
     }
-    if(cmd=="run") dispatch(db,site,outbound.c_str(),netmail.c_str());
+    if(cmd=="run") dispatch(db,site,settings);
     return errors ? 1 : 0;
 }
 }

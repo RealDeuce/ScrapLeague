@@ -26,7 +26,7 @@ The ZIP includes the door, sysop console, FTN worker, and their guides. The firs
 
 Use an 80×24 ANSI terminal with CP437 graphics. Press **Enter** at the title screen, choose a coach name and a unique team name, then name your three robots.
 
-1. Press **S** to play a practice scrimmage. On an InterBBS member board, the hub returns the film by netmail.
+1. Press **S** to play a practice scrimmage. On an InterBBS member board, the hub returns the film on the next exchange.
 2. Press **R** to review your latest game. **Space** plays or pauses. Select **1–3** for the home team or **A–C** for the visitors to inspect a robot.
 3. Press **W** to edit your orders. Try changing the keeper’s third rule to limit how far it chases a loose ball. Play another scrimmage to see the effect.
 4. Open **L** to check the schedule and scout opponents. **O** submits your lineup immediately. Leaving the door also submits any changes.
@@ -35,7 +35,7 @@ Use an 80×24 ANSI terminal with CP437 graphics. Press **Enter** at the title sc
 
 A local league starts when the first coach joins. Computer teams fill the opening draw to six teams. The door catches up on scheduled games when a coach enters. For an optional nightly run, use `scrap-league --maint`.
 
-For InterBBS play, use `scrap-sysop` to host or join a league and set the FTN mail directories. The hub runs the games on one shared schedule. Each BBS receives the films and calculates its records locally. Schedule `scrap-net --league winter run` for a league named `winter`.
+For InterBBS play, use `scrap-sysop` to host or join a league and [set up packet delivery](docs/sysop.md#wire-up-the-mailer). The hub runs the games on one shared schedule. Each BBS receives the films and calculates its records locally. Schedule `scrap-net --league winter run` for a league named `winter`.
 
 Select the league registered in the local sysop console and pass the node's OpenDoors drop file.
 

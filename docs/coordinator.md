@@ -18,7 +18,7 @@ Save a complete replacement of the file before the next mail run. For unattended
 
 ## Process a mail cycle
 
-Schedule **run** even on days when nobody logs in. It reads inbound file-attach netmail for the league, checks the FTN sender, settles scheduled games, and writes outbound netmail for the mailer.
+Schedule **run** even on days when nobody logs in. It imports league packets, settles scheduled games, and dispatches replies in one pass. Each BBS can [configure its own mail delivery](sysop.md#wire-up-the-mailer). If you accept packets without netmail, restrict inbound access to trusted feeds. The hub can match the packet’s claimed address and board number against the directory, but only a mail envelope supplies a separate sender address.
 
 ```sh
 scrap-net --league winter run

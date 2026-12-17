@@ -6,7 +6,7 @@ You coach three robots on a 25×13 pitch. The team that puts the steel ball in t
 
 Use an 80-column, 24-row ANSI terminal with CP437 graphics. Press **Enter** or **Space** at the title screen to play. The clubhouse **?** opens the coach’s notes. Enter your public coach and team names, then name all three robots. Names can use up to 35 printable CP437 characters. Choose a unique team name. Capitalization counts as the same name, including accented CP437 letters. The five computer team names are reserved. Coach and robot names can repeat. Use the same BBS login on later visits. Name each replacement robot on your next visit. Films and statistics keep the veteran’s name and unit number.
 
-On an InterBBS member board, finishing registration sends your entry to the league hub. The hub confirms team names in arrival order. If another team has already claimed yours, the door asks for a replacement when the reply arrives. Your coach, robots, and workshop edits stay with you. An accepted team name is permanent. You can work on your team while the schedule and scouting archive travel back through netmail. One coach on your BBS is enough to compete against the whole league.
+On an InterBBS member board, finishing registration sends your entry to the league hub. The hub confirms team names in arrival order. If another team has already claimed yours, the door asks for a replacement when the reply arrives. Your coach, robots, and workshop edits stay with you. An accepted team name is permanent. You can work on your team while the schedule and scouting archive travel back from the hub. One coach on your BBS is enough to compete against the whole league.
 
 ## Try an order and see what it did
 
@@ -87,7 +87,7 @@ A win earns three points and a draw earns one. Goal difference breaks ties, foll
 
 Joining mid-season? You start with the full parts budget. Press **E** to pick your first exhibition opponent. After that kickoff, you get one league game each remaining game day. Opponents can include lower-ranked coaches who have recently sent game orders and returning computer teams. Check **L → S** for dates in UTC. Bye days stay fixed. The opponent and kickoff are locked in 24 hours before the game.
 
-At kickoff your team plays the latest lineup the league has received. It keeps playing that lineup until you send another. **O** shows the next scheduled opponent and kickoff. Submit from there to confirm your orders, even if you want the same lineup again. Exiting automatically submits any changes. On InterBBS, allow time for netmail to reach the hub.
+At kickoff your team plays the latest lineup the league has received. It keeps playing that lineup until you send another. **O** shows the next scheduled opponent and kickoff. Submit from there to confirm your orders, even if you want the same lineup again. Exiting automatically submits any changes. On InterBBS, allow time for your orders to reach the hub.
 
 ### Training and retirement
 

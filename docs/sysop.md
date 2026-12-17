@@ -63,25 +63,49 @@ Board-wide bans take effect at the door immediately. If a league database is off
 
 ## Wire up the mailer
 
-1. In `scrap-sysop`, choose **M — FTN mail directories for this BBS**. Set the inbound attachment directory, outbound attachment directory, and FTN netmail (`.msg`) directory. All leagues on this BBS share the settings.
-2. Have the mailer or tosser deliver incoming file-attach netmail to the netmail directory and its completed attachment to the inbound directory. The worker reads the FTN sender and destination from the netmail, then looks up the attachment by filename in the local inbound directory. Keep private attachments outside caller-accessible areas.
-3. Schedule one command per InterBBS league, for example once a minute. A door return hook can also invoke it. On the hub, the command imports that league’s waiting packets, plays due games and playoffs, and queues results and scouting films for delivery. On a member BBS it imports results and queues local submissions. The FTN mailer transports the resulting file attaches.
+In `scrap-sysop`, choose **M — FTN mail directories and delivery**. All leagues on this BBS share these settings. Create the directories first. An IREX setup might use these paths.
+
+| Prompt | Example | Purpose |
+| --- | --- | --- |
+| Inbound game packets | `D:\IREX\IN` | Completed packets. Can be shared with other games. |
+| Outbound game packets | `D:\SCRAP\OUTBOUND` | Scrap League’s own directory for outgoing packets. |
+| FTN netmail directory or NONE | `D:\IREX\OUT` | Numbered `.msg` files. Can be shared with other games. |
+
+If your tosser delivers only the game files, answer **Y** to accept packets without a `.msg`. The default **N** requires incoming file-attach netmail addressed to `Scrap League`. When a matching envelope is present, the worker checks its sender and destination even with direct pickup enabled.
+
+Direct pickup checks the League ID, destination, sender address, registered board number, filename and rules version. A loose packet supplies its own sender address, so the worker cannot independently confirm its origin. Only allow trusted deliveries into the inbound folder. Stage transfers under a temporary name and rename them when complete. Keep private packets outside caller-accessible areas.
+
+Choose how to send packets independently of inbound pickup.
+
+| Outbound choice | What the worker writes |
+| --- | --- |
+| **M — MSG** (default) | A packet and a numbered file-attach `.msg` with the absolute packet path in its subject. |
+| **K — KFS** | The same files with a `FLAGS KFS` control line in the message body. A compatible mailer deletes the packet after successful transmission under [FSC-0053](http://ftsc.org/docs/fsc-0053.002). The subject remains the plain path, with no `^` prefix. |
+| **N — NONE** | Only the packet. Your automation handles delivery and removal. |
+
+If you never use `.msg` files, enter **NONE** at the netmail directory prompt. This selects direct pickup and **NONE** outbound together.
+
+Add one command per league to your polling job, for example every 15 minutes before polling the other boards.
 
 ```sh
 scrap-net --league winter run
 ```
 
-The worker looks for incoming file-attach netmail addressed to `Scrap League` (case-insensitive). It recognizes `SW*.WIN` for league `WIN` and checks the packet against the netmail addresses and registered board number. It removes successfully imported netmail and attachments after the database commit. An incomplete or rejected delivery stays in place for retry. The command reports a failed import and continues processing other deliveries. Ordinary netmail and other leagues’ packets stay in their queues.
+The worker imports waiting packets, plays due games and playoffs on the hub, and dispatches replies or local submissions. It runs normally before kickoff. Successful imports are removed after commit. Rejected or incomplete deliveries stay in place for retry. The worker reports errors with a nonzero exit status while continuing to process other deliveries. Ordinary netmail and other leagues’ packets stay in their queues.
+
+With **NONE** outbound, standard output lists each newly dispatched packet as the destination FTN address, one space, then the absolute path. Split only at the first space. For example, a hub might print `777:777/2 D:\SCRAP\OUTBOUND\SW000001.WIN`. Save these lines for your delivery job even when another packet failed. Later runs leave previously dispatched files alone. The packet header also contains the `dest` address.
 
 For example, `SW010001.WIN` is board 1’s first packet in league `WIN`. The two characters after `SW` encode the sender number in base 36. The next four encode its sequence. Each position can use all 36 letters and digits. A retry keeps its original name. The sender stops at sequence 1,679,615 to prevent reuse. Keep each board’s league database and its sequence together when moving it. A restored older backup needs a sequence above the last one used before resuming mail.
 
-The 72-byte FTN subject holds up to 71 bytes of absolute attachment pathname plus its terminating zero. With a three-character League ID, allow at most 59 bytes for the outbound directory including its trailing separator. For a one-time directory override, append the inbound, outbound, and netmail paths after `run`, in that order.
+For **MSG** and **KFS**, the 72-byte FTN subject holds up to 71 bytes of absolute attachment pathname plus its terminating zero. With a three-character League ID, allow at most 59 bytes for the outbound directory including its trailing separator. **NONE** has no FTN subject limit.
+
+For a one-time override, use `run INBOUND OUTBOUND NETMAIL` for standard file-attach mail in both directions or `run INBOUND OUTBOUND NONE` for direct pickup and packet-only output. Omit all three arguments to use the saved settings.
 
 Joining through the console queues a board enrollment. The hub’s next `scrap-net --league NAME run` sends the scouting catalog and a separate attachment containing all available films for that BBS, even before its first coach joins. After enrollment, each run queues one film attachment per board with new games, containing only the games since its last queued film. A coach’s registration or lineup edit preserves that position. When a coach registers, the board queues a team join and the hub sends the updated schedule. Films can arrive before the schedule. Once both arrive, the league board links the film to its kickoff and shows the score. The public replay includes every turn. A team’s own board also receives the match-time lineup for its coach’s rule inspector.
 
 ## Check operation and recover
 
-Log in, register, and exit. Run the worker and check the mailer for a netmail to the hub. After importing the reply, **L → S** should show the hub’s schedule. Request a practice scrimmage and check **R** after the next mail exchange.
+Log in, register, and exit. Run the worker and check for an outbound packet to the hub. After importing the reply, **L → S** should show the hub’s schedule. Request a practice scrimmage and check **R** after the next mail exchange.
 
 If a join or configuration was lost, requeue each local team’s most recently submitted revision, then run the worker. This also requests a fresh scouting archive.
 
@@ -96,7 +120,7 @@ Back up the board directory and every league database with SQLite’s backup fac
 
 | Command | What it does |
 | --- | --- |
-| `scrap-net --league NAME run [INBOUND OUTBOUND NETMAIL]` | Process incoming mail, play due games on the hub, and dispatch outgoing mail. A run before kickoff can still exchange mail. |
+| `scrap-net --league NAME run [INBOUND OUTBOUND NETMAIL]` | Import packets, play due games on the hub, and dispatch outgoing packets. Use `NONE` in place of `NETMAIL` for a packet-only override. |
 | `scrap-net --league NAME resync MEMBER-ADDRESS` | On the hub, reset that member’s film position. The next run sends it the catalog and full archive. |
 | `scrap-net --league NAME resubmit` | On a member, re-enroll and queue each local team’s last submission. Re-enrollment also requests the catalog and full film history. |
 | `scrap-net --league NAME receive SENDER ATTACHMENT` | Import one attachment into this league. Supply the sender’s FTN address from its netmail. The caller retains the input files. |
