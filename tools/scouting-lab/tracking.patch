@@ -1,0 +1,81 @@
+--- game.c
++++ game.c
+@@ -147,9 +147,6 @@
+         Rule s = r->rule[i];
+         if (s.radius && distance(f->pos[id],f->ball) > s.radius) continue;
+         if (!condition_matches(s.when,f->owner,id,read)) continue;
+-        /* A guard rule can name an opposing jersey (1-based) and its own post policy. */
+-        if (s.when == FOE && s.action == HOME && s.target.x && f->owner%SQUAD + 1 != s.target.x)
+-            continue;
+         /* The defender already chose its opening play. Only a defensive
+            reaction can replace it, even if the opening slot comes first. */
+         if (!(read & ATTACK_PLAY) || s.when >= READ_PASS) return i;
+@@ -223,15 +220,23 @@
+     }
+     return best;
+ }
+-/* Plans 0..3 select a corner independently for the two approach lanes:
+-   always upper, far post, near post, always lower. Plan 4 aims centrally. */
+-static Point selected_post(int side, int plan, Point ball)
++/* Choose the nearest point of the goal mouth from this approach. */
++static Point shot_target(int side, Point ball)
+ {
+     Point target = oriented(goal,side);
+-    if (plan != 4) {
+-        int lower = (plan >> (ball.y > HEIGHT/2)) & 1;
+-        target.y += lower ? LAB_POST : -LAB_POST;
+-    }
++    int top = HEIGHT/2 - LAB_POST, bottom = HEIGHT/2 + LAB_POST;
++    target.y = ball.y < top ? top : ball.y > bottom ? bottom : ball.y;
++    return target;
++}
++
++/* Map each half of the pitch onto its half of the goal. Round half squares
++   toward the post so reflecting the pitch reflects the keeper's target. */
++static Point tracking_target(int side, Point ball)
++{
++    Point target = oriented(goal,1-side);
++    int offset = (int)ball.y - HEIGHT/2;
++    int shift = (abs(offset)*LAB_POST + HEIGHT/4) / (HEIGHT/2);
++    target.y += offset < 0 ? -shift : shift;
+     return target;
+ }
+ 
+@@ -302,15 +307,10 @@
+             break;
+         }
+     }
+-    if (r->home.x == 0 && p.action == HOME && start->owner >= 0 && start->owner/SQUAD != id/SQUAD)
+-    {
+-        Rule guard = r->rule[slot];
+-        int plan = guard.target.x ? guard.target.y : t[id/SQUAD].cover[id%SQUAD];
+-        /* A sentry can also stay on its own assigned goal-line square. */
+-        if (plan != 5) p.target = selected_post(1-id/SQUAD,plan,start->ball);
+-    }
++    if (id%SQUAD == 0 && p.action == HOME)
++        p.target = tracking_target(id/SQUAD,start->ball);
+     if (p.action == ATTACK && start->owner == id) {
+-        net = selected_post(id/SQUAD,t[id/SQUAD].aim[id%SQUAD],start->ball);
++        net = shot_target(id/SQUAD,start->ball);
+         p.target = net;
+     }
+     int range = kick_range(start,r,id);
+@@ -339,7 +339,7 @@
+     }
+     if (start->owner < 0) return;
+     int side = start->owner / SQUAD, attack = side*SQUAD, defense = (1-side)*SQUAD;
+-    Point ball = start->ball, net = selected_post(side,t[side].aim[start->owner%SQUAD],ball);
++    Point ball = start->ball, net = shot_target(side,ball);
+     Point receiver = start->pos[forward_mate(start,start->owner)];
+     int ahead = ball.x + (side ? -1 : 1);
+ 
+@@ -445,8 +445,7 @@
+             if (hit < 0 || !f->on[hit]) continue;
+             bool ally = hit/SQUAD == kicker/SQUAD;
+             unsigned faces = 3u + (magnet_type(robot(t,hit)) == CLAMP);
+-            if (LAB_SET_SAVE && (LAB_MULTIPLE_KEEPERS || hit%SQUAD == 0) &&
+-                robot(t,hit)->home.x == 0 && act[hit] == HOME && act[kicker] == ATTACK &&
++            if (LAB_SET_SAVE && hit%SQUAD == 0 && act[hit] == HOME && act[kicker] == ATTACK &&
+                 equal(before->pos[hit],f->pos[hit]) && in_goal(f->pos[hit],kicker/SQUAD))
+                 faces = 6;
+             if (ally || draw(s,6) < faces) {

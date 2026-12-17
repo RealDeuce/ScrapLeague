@@ -1,0 +1,10 @@
+/build/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.cup-lock
+*.nodes
+*.log
+__pycache__/
+[Dd][Oo][Oo][Rr]32.[Ss][Yy][Ss]

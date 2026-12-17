@@ -1,0 +1,5 @@
+* text=auto eol=lf
+# The door embeds these CP437 bytes and CRLF sequences verbatim.
+art/*.ans binary
+# Blank context lines in unified diffs contain one space.
+*.patch whitespace=-blank-at-eol

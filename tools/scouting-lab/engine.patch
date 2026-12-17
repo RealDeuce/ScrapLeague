@@ -1,0 +1,224 @@
+--- game.h
++++ game.h
+@@ -4,9 +4,8 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ 
+-enum { WIDTH = 25, HEIGHT = 13, SQUAD = 3, BOTS = 6, BASE_SLOTS = 4, SLOTS = 6, TURNS = 144,
++enum { WIDTH = LAB_WIDTH, HEIGHT = LAB_HEIGHT, SQUAD = LAB_SQUAD, BOTS = 2*SQUAD, BASE_SLOTS = 4, SLOTS = 6, TURNS = LAB_TURNS,
+        RULESET = 8, WEIGHT_LIMIT = 17, POWER_LIMIT = 15 };
+-enum { GOAL_RADIUS = 2 };
+ enum Condition { UNUSED, CARRY, LOOSE, FRIEND, FOE, ALWAYS, READ_BLOCKED, READ_TACKLED, READ_EITHER,
+                  READ_PASS, READ_MOVE, READ_PASS_OR_MOVE };
+ enum Action { CHASE, ATTACK, PASS, DROP, HOME, WAYPOINT, RUN_AHEAD, CUT_PASS };
+@@ -51,7 +50,7 @@
+ }
+ static inline void refit_drive(Robot *r, int drive) { r->drive_and_training = (r->drive_and_training & 0xf0) | drive; }
+ static inline void refit_magnet(Robot *r,int part) { r->magnet_and_training = (r->magnet_and_training & 0xf0) | part; }
+-typedef struct { Robot bot[SQUAD]; } Team;
++typedef struct { Robot bot[SQUAD]; int aim[SQUAD], cover[SQUAD]; } Team;
+ typedef struct { const char *name, *effect; int weight, power; } Part;
+ extern const Part drives[3], magnets[4];
+ extern const char *const conditions[], *const actions[];
+--- game.c
++++ game.c
+@@ -20,8 +20,12 @@
+ const char *const outcomes[] = {"Held position", "Moved", "Move blocked", "Slowed by scrap",
+     "Shot", "Passed", "Released ball", "Won tackle", "Lost tackle", "Collected ball",
+     "Intercepted kick", "Received kick", "No clear route"};
++#if LAB_SQUAD == 4
++const char marks[] = "1234ABCD";
++#else
+ const char marks[] = "123ABC";
+-_Static_assert(sizeof(Robot) == 34 && sizeof(Team) == 102, "lineup layout");
++#endif
++_Static_assert(sizeof(Robot) == 34, "lineup layout");
+ 
+ bool decode_lineup(Team *team, const void *data, size_t size, int rules)
+ {
+@@ -39,41 +43,23 @@
+     return p;
+ }
+ static const Robot *robot(const Team t[2], int id) { return &t[id/SQUAD].bot[id%SQUAD]; }
+-static Point goal(int side)
+-{
+-    return (Point){side ? 0 : WIDTH-1, HEIGHT/2};
+-}
+-static Point shot_target(int side, Point ball)
+-{
+-    Point net = goal(side);
+-    int top = net.y - GOAL_RADIUS, bottom = net.y + GOAL_RADIUS;
+-    net.y = ball.y < top ? top : ball.y > bottom ? bottom : ball.y;
+-    return net;
+-}
+-static bool in_goal(Point ball, int side)
+-{
+-    return equal(ball,shot_target(side,ball));
+-}
+-static Point tracking_target(int side, Point ball)
+-{
+-    Point net = goal(1-side);
+-    int middle = net.y, offset = (int)ball.y-middle;
+-    int shift = (abs(offset)*GOAL_RADIUS + middle/2) / middle;
+-    net.y += offset < 0 ? -shift : shift;
+-    return net;
+-}
++static const Point goal = {WIDTH-1, HEIGHT/2};
+ 
+ Team starter(bool computer)
+ {
+-    Team team = {.bot = {
+-        {TRACKS, CLAMP, {0,6}, {{CARRY,PASS}, {FOE,HOME}, {LOOSE,CHASE,2}, {ALWAYS,HOME}}},
+-        {WHEELS, COIL, {8,5}, {{CARRY,RUN_AHEAD | AVOID_SCRAP}, {FRIEND,RUN_AHEAD}, {ALWAYS,CHASE}}},
+-        {SKIDS, FILTER, {4,8}, {{CARRY,PASS}, {FOE,CHASE}, {LOOSE,CHASE,2}, {ALWAYS,HOME}}}
+-    }};
+-    if (computer) {
+-        team.bot[1].home.y = 4;
+-        team.bot[1].rule[0].action = ATTACK | AVOID_SCRAP;
+-    }
++    Team team = {0};
++    const Point homes[] = {{0,HEIGHT/2}, {WIDTH/3,HEIGHT/3}, {WIDTH/6,2*(HEIGHT/3)}, {WIDTH/4,5*(HEIGHT/6)}};
++    for (int i = 0; i < SQUAD; ++i) {
++        Robot *r = &team.bot[i];
++        r->drive_and_training = i == 0 ? TRACKS : i == 1 ? WHEELS : SKIDS;
++        r->magnet_and_training = i == 0 ? CLAMP : i == 1 ? COIL : FILTER;
++        r->home = homes[i];
++        r->rule[0] = (Rule){CARRY, i == 0 ? PASS : ATTACK, 0, {0,0}};
++        r->rule[1] = (Rule){LOOSE, CHASE, i == 0 ? 4 : 0, {0,0}};
++        r->rule[2] = (Rule){FOE, CHASE, i == 0 ? 3 : 0, {0,0}};
++        r->rule[3] = (Rule){i == 0 ? ALWAYS : FRIEND, i == 0 ? HOME : RUN_AHEAD, 0, {0,0}};
++    }
++    if (computer) team.bot[2].home = (Point){5,4};
+     return team;
+ }
+ void budget(const Team *t, int *weight, int *power)
+@@ -161,6 +147,9 @@
+         Rule s = r->rule[i];
+         if (s.radius && distance(f->pos[id],f->ball) > s.radius) continue;
+         if (!condition_matches(s.when,f->owner,id,read)) continue;
++        /* A guard rule can name an opposing jersey (1-based) and its own post policy. */
++        if (s.when == FOE && s.action == HOME && s.target.x && f->owner%SQUAD + 1 != s.target.x)
++            continue;
+         /* The defender already chose its opening play. Only a defensive
+            reaction can replace it, even if the opening slot comes first. */
+         if (!(read & ATTACK_PLAY) || s.when >= READ_PASS) return i;
+@@ -229,11 +218,29 @@
+     int best = -1;
+     for (int i = (id/SQUAD)*SQUAD; i < (id/SQUAD+1)*SQUAD; ++i) {
+         if (i == id) continue;
+-        if (best < 0 || (id < SQUAD ? f->pos[i].x > f->pos[best].x : f->pos[i].x < f->pos[best].x))
++        if (best < 0 || oriented(f->pos[i],id/SQUAD).x > oriented(f->pos[best],id/SQUAD).x)
+             best = i;
+     }
+     return best;
+ }
++/* Plans 0..3 select a corner independently for the two approach lanes:
++   always upper, far post, near post, always lower. Plan 4 aims centrally. */
++static Point selected_post(int side, int plan, Point ball)
++{
++    Point target = oriented(goal,side);
++    if (plan != 4) {
++        int lower = (plan >> (ball.y > HEIGHT/2)) & 1;
++        target.y += lower ? LAB_POST : -LAB_POST;
++    }
++    return target;
++}
++
++static bool in_goal(Point ball, int attacking_side)
++{
++    return ball.x == oriented(goal,attacking_side).x &&
++           abs((int)ball.y - HEIGHT/2) <= LAB_POST;
++}
++
+ /* Kicks traverse the longer axis first, breaking ties horizontally. Use the
+    same squares for an attacker's lane read and for the kick itself. */
+ static Point kick_step(Point ball, Point aim)
+@@ -279,17 +286,14 @@
+ static Intent intent(const Team t[2],const Frame *start,int id,int slot)
+ {
+     const Robot *r = robot(t,id);
+-    Point from = start->pos[id], net = goal(id/SQUAD);
++    Point from = start->pos[id], net = oriented(goal,id/SQUAD);
+     Intent p = {.action = slot < 0 ? -1 : r->rule[slot].action & ~AVOID_SCRAP,
+                 .target = from, .aim = start->ball};
+     switch (p.action) {
+         case CHASE: p.target = start->ball; break;
+-        case HOME: p.target = id%SQUAD == 0 ? tracking_target(id/SQUAD,start->ball) : oriented(r->home,id/SQUAD); break;
++        case HOME: p.target = oriented(r->home,id/SQUAD); break;
+         case WAYPOINT: p.target = oriented(r->rule[slot].target,id/SQUAD); break;
+-        case ATTACK:
+-            if (start->owner == id) net = shot_target(id/SQUAD,start->ball);
+-            p.target = net;
+-            break;
++        case ATTACK: p.target = net; break;
+         case CUT_PASS: p.target = cut_pass_target(start,t,id); break;
+         case RUN_AHEAD: {
+             Point ball = oriented(start->ball,id/SQUAD);
+@@ -298,6 +302,17 @@
+             break;
+         }
+     }
++    if (r->home.x == 0 && p.action == HOME && start->owner >= 0 && start->owner/SQUAD != id/SQUAD)
++    {
++        Rule guard = r->rule[slot];
++        int plan = guard.target.x ? guard.target.y : t[id/SQUAD].cover[id%SQUAD];
++        /* A sentry can also stay on its own assigned goal-line square. */
++        if (plan != 5) p.target = selected_post(1-id/SQUAD,plan,start->ball);
++    }
++    if (p.action == ATTACK && start->owner == id) {
++        net = selected_post(id/SQUAD,t[id/SQUAD].aim[id%SQUAD],start->ball);
++        p.target = net;
++    }
+     int range = kick_range(start,r,id);
+     if (start->owner == id && (p.action == PASS || (p.action == ATTACK && distance(from,net) <= range))) {
+         p.reach = range + (p.action == PASS ? 3 + !!(skills(r) & LONG_PASS) : 0);
+@@ -324,7 +339,7 @@
+     }
+     if (start->owner < 0) return;
+     int side = start->owner / SQUAD, attack = side*SQUAD, defense = (1-side)*SQUAD;
+-    Point ball = start->ball, net = shot_target(side,ball);
++    Point ball = start->ball, net = selected_post(side,t[side].aim[start->owner%SQUAD],ball);
+     Point receiver = start->pos[forward_mate(start,start->owner)];
+     int ahead = ball.x + (side ? -1 : 1);
+ 
+@@ -407,23 +422,31 @@
+     }
+     if (kicker >= 0) {
+         f->outcome[kicker] = act[kicker] == PASS ? PASSED : SHOT;
+-        bool drift = false;
++        bool off_target = false;
++#if LAB_MISS_IN > 0
+         if (act[kicker] == ATTACK) {
+-            unsigned roll = draw(s,24);
+-            drift = roll < 2;
+-            if (drift) aim.y += roll ? 1 : -1;
+-        }
++            unsigned roll = draw(s,2u * LAB_MISS_IN);
++            if (roll < 2) {
++                aim.y += roll ? 1 : -1;
++                off_target = true;
++            }
++        }
++#endif
+         /* Trace every square so a player in the passing lane can intercept. */
+         for (int j = 0; j < reach && !equal(f->ball,aim); ++j) {
+-            Point next = kick_step(f->ball,aim);
+-            if (drift && next.x == aim.x && next.y != aim.y && f->ball.x != aim.x)
++            Point step = kick_step(f->ball,aim);
++            /* A mishit must go wide or short, even one square from goal.
++               Make the lateral step before crossing the goal line. */
++            if (off_target && step.x == aim.x && step.y != aim.y && f->ball.x != aim.x)
+                 f->ball.y += aim.y > f->ball.y ? 1 : -1;
+-            else f->ball = next;
++            else
++                f->ball = step;
+             int hit = occupant(f,f->ball);
+             if (hit < 0 || !f->on[hit]) continue;
+             bool ally = hit/SQUAD == kicker/SQUAD;
+             unsigned faces = 3u + (magnet_type(robot(t,hit)) == CLAMP);
+-            if (hit%SQUAD == 0 && act[hit] == HOME && act[kicker] == ATTACK &&
++            if (LAB_SET_SAVE && (LAB_MULTIPLE_KEEPERS || hit%SQUAD == 0) &&
++                robot(t,hit)->home.x == 0 && act[hit] == HOME && act[kicker] == ATTACK &&
+                 equal(before->pos[hit],f->pos[hit]) && in_goal(f->pos[hit],kicker/SQUAD))
+                 faces = 6;
+             if (ally || draw(s,6) < faces) {
