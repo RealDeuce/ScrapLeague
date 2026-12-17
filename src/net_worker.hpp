@@ -47,7 +47,7 @@ private:
 struct MailSettings {
     std::string inbound, outbound, netmail;
     bool direct=false;
-    std::string mailer="FRONTDOOR";
+    std::string mailer="BINKLEY";
 };
 MailSettings mail_settings(Database &directory);
 std::string nodes_path(const std::string &database);

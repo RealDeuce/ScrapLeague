@@ -810,7 +810,7 @@ int worker(int argc,char **argv)
     if(cmd=="run") {
         if(argc==6) {
             if(sqlite3_stricmp(argv[5],"NONE")==0) settings={argv[3],argv[4],"",true,"NONE"};
-            else settings={argv[3],argv[4],argv[5],false,"FRONTDOOR"};
+            else settings={argv[3],argv[4],argv[5]};
         } else {
             sqlite3 *raw=nullptr;
             int rc=open_directory(&raw);

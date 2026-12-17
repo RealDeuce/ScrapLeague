@@ -42,7 +42,8 @@ def run(board):
     batch=[]
     for msg in sorted((board/"m").glob("*.msg")):
         h=msg.read_bytes()
-        path=Path(h[72:144].split(b"\0")[0].decode())
+        assert h[72:73]==b"^" and b"\x01FLAGS KFS\r" not in h[190:]
+        path=Path(h[73:144].split(b"\0")[0].decode())
         raw=path.read_bytes()
         assert raw[:8]==b"SLNET002"
         end=12+int.from_bytes(raw[8:12],"little")
@@ -104,7 +105,9 @@ with tempfile.TemporaryDirectory(prefix="slfn-") as tmp:
         command("init",store,remote,hub,league,1)
         command("run",store,m/"in",m/"o",m/"m")
         msg,=(m/"m").glob("*.msg")
-        attached=Path(os.fsdecode(msg.read_bytes()[72:144].split(b"\0")[0]))
+        message=msg.read_bytes()
+        assert message[72:73]==b"^"
+        attached=Path(os.fsdecode(message[73:144].split(b"\0")[0]))
         assert attached.name=="SW010001."+league and attached!=first
         assert not fnmatch.fnmatchcase(attached.name,"SW*.WIN")
         msg.unlink()
@@ -466,7 +469,7 @@ with tempfile.TemporaryDirectory(prefix="sl-cycle-") as tmp:
         for d in ("in","m","o"): (board/d).mkdir()
         setup(board,addr)
         os.environ["SCRAP_LEAGUE_CONFIG"]=str(board/"sysop.db")
-        options="y\nf\n" if board==h else "\nb\n"
+        options="y\nf\n" if board==h else "\n\n"
         subprocess.run([sysop],cwd=board,input="e\nwinter\nboard.db\nq\nm\nin\no\nm\n"+options+"q\n",
                        text=True,capture_output=True,check=True,timeout=10)
     with login(m,signup=True): pass

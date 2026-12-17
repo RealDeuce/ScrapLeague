@@ -154,8 +154,8 @@ void configure_mail(Database &dir)
             settings.direct=direct=="Y" || direct=="y";
         }
         std::cout<<"\nBoth .msg options request packet deletion after successful delivery.\n\n";
-        item("F","FrontDoor/Attach   .msg with FLAGS KFS in the message body");
         item("B","Binkley            .msg with ^ before the path in the subject");
+        item("F","FrontDoor/Attach   .msg with FLAGS KFS in the message body");
         item("N","None               Leave packets for your automation");
         auto choice=prompt("Outbound mailer ["+outbound_label(settings.mailer)+"]");
         if(!choice.empty()) {

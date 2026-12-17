@@ -79,8 +79,8 @@ Choose the outbound mailer independently of inbound pickup. Both file-attach mod
 
 | Outbound mailer | What the worker writes |
 | --- | --- |
-| **F — FrontDoor/Attach** (default) | The absolute packet path in the subject and a [`FLAGS KFS` control line](http://ftsc.org/docs/fsc-0053.002) in the body. |
-| **B — Binkley** | A `^` before the absolute packet path in the subject, with no `FLAGS KFS`. |
+| **B — Binkley** (default) | A `^` before the absolute packet path in the subject, with no `FLAGS KFS`. |
+| **F — FrontDoor/Attach** | The absolute packet path in the subject and a [`FLAGS KFS` control line](http://ftsc.org/docs/fsc-0053.002) in the body. |
 | **N — None** | Only the packet. Your automation handles delivery and removal. |
 
 For a [Binkley-style outbound](http://ftsc.org/docs/fts-5005.003), your packer converts the file-attach message into a flow-file entry. Scrap League does not write `.flo` files directly.
@@ -101,7 +101,7 @@ For example, `SW010001.WIN` is board 1’s first packet in league `WIN`. The two
 
 The 72-byte subject reserves one byte for the terminator. **FrontDoor/Attach** allows a 71-byte absolute packet path. **Binkley** allows 70 bytes because of the `^`. With a three-character League ID, that leaves 59 or 58 bytes respectively for the outbound directory including its trailing separator. **None** has no FTN subject limit.
 
-For a one-time override, use `run INBOUND OUTBOUND NETMAIL` to require incoming netmail and send with **FrontDoor/Attach**, or `run INBOUND OUTBOUND NONE` for direct pickup and packet-only output. Omit all three arguments to use the saved settings.
+For a one-time override, use `run INBOUND OUTBOUND NETMAIL` to require incoming netmail and send with **Binkley**, or `run INBOUND OUTBOUND NONE` for direct pickup and packet-only output. Omit all three arguments to use the saved settings.
 
 Joining through the console queues a board enrollment. The hub’s next `scrap-net --league NAME run` sends the scouting catalog and a separate attachment containing all available films for that BBS, even before its first coach joins. After enrollment, each run queues one film attachment per board with new games, containing only the games since its last queued film. A coach’s registration or lineup edit preserves that position. When a coach registers, the board queues a team join and the hub sends the updated schedule. Films can arrive before the schedule. Once both arrive, the league board links the film to its kickoff and shows the score. The public replay includes every turn. A team’s own board also receives the match-time lineup for its coach’s rule inspector.
 

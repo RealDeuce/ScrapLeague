@@ -153,11 +153,10 @@ with tempfile.TemporaryDirectory(prefix="slop-") as tmp:
         call(worker,"--league","north","run",ok=False)
         screen=call(admin,keys="m\ni\no\nm\n\n\nq\n",cwd=path)
         assert "FrontDoor/Attach" in screen and "FLAGS KFS" in screen
+        assert "Outbound mailer [Binkley]" in screen and "outbound Binkley)" in screen
+        screen=call(admin,keys="m\n\n\n\n\nf\nm\n\n\n\n\n\nq\n",cwd=path)
         assert "Outbound mailer [FrontDoor/Attach]" in screen
-        screen=call(admin,keys="m\n\n\n\n\nb\nm\n\n\n\n\nf\nq\n",cwd=path)
         assert "outbound FrontDoor/Attach)" in screen
-        assert "Outbound mailer [Binkley]" in screen
-        assert "outbound Binkley)" in screen
         assert sql(path/"sysop.db","SELECT inbound,outbound,netmail,direct,mailer FROM ftn_settings")==[("i","o","m",0,"FRONTDOOR")]
 
     # A second host can mount this BBS directory under another path.
