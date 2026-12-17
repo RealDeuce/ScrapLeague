@@ -1,5 +1,13 @@
 # Rookie playbook balance
 
+## Coaching and playtest goals
+
+A daily session should fit one scrimmage and about three film reviews into 15–30 minutes. Over two weeks, watch whether a coach can spot a mistake in a loss, trace it to a particular order, and test a correction in a scrimmage. On day fourteen, does the coach still want to try a different playbook?
+
+The longer-term goal is at least six months of daily play. New coaches start with the full parts budget. Track whether scouting, countering several styles of play, training and replacing veterans keep established coaches interested while a newcomer can still compete.
+
+The central balance goal is to reward accurate scouting. Many tactically distinct playbooks should each be the best answer to a recognizable opponent. A coach who correctly predicts that opponent’s orders and prepares the counter should win almost every game. A near miss should retain part of that advantage, with the expected win rate falling as the predicted and actual plays diverge. Judge similarity by what the robots do in the same game situations. With identical equipment, positions and orders, either side should be equally likely to win. Count draws separately when judging how often a counter delivers an outright win. Scouting should reward watching how the striker advances the ball and where the outfield defender challenges it. Two opponents with identical keeper orders should still call for different counters.
+
 ## Scouting benchmark
 
 The ruleset 8 benchmark uses three untrained robots per side, a 25×13 pitch, a five-square goal, and 144 turns. The field contains 40 playbooks with different striker and defender orders. Every keeper tracks the ball across the goal, so the advantage from scouting comes from reading the outfield.
