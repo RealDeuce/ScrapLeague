@@ -6,18 +6,20 @@ A member BBS provides the door, saves its coaches’ workshop edits, and exchang
 
 On Windows x64, extract the **ScrapLeague-Windows-x64** download to a writable directory. Open PowerShell there and run `.\scrap-league.exe -LOCAL -USERNAME Wrench` to try a local game. Use the same username on later visits to return to your team.
 
-For a source build, use CMake, Git, C11 and C++17 compilers, and system SQLite with JSON support. CMake uses `FetchContent` to fetch the OpenDoors revision pinned in `CMakeLists.txt` and embeds the CP437 title and menu art in the door.
+For a source build, use CMake 3.20 or newer, Git, C11 and C++17 compilers, and system SQLite with JSON support. CMake uses `FetchContent` to fetch the OpenDoors revision pinned in `CMakeLists.txt` and links it statically into the door. The door also contains the CP437 title and menu art.
 
-For an offline build, add `-DFETCHCONTENT_SOURCE_DIR_OPENDOORS=/path/to/OpenDoors` to the configure command. This uses your checkout as-is, so check out the pinned revision first to match the standard build.
+Run these commands from the source directory. Replace `/opt/scrap-league` with your installation directory. For an offline build, add `-DFETCHCONTENT_SOURCE_DIR_OPENDOORS=/path/to/OpenDoors` to the configure command and use the pinned revision.
 
 ```sh
-cmake -S . -B build
-cmake --build build
-ctest --test-dir build --output-on-failure
-./build/scrap-league -LOCAL -USERNAME Wrench
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+cmake --install build --config Release --prefix /opt/scrap-league
 ```
 
-Install `scrap-league` for callers and `scrap-sysop` for the local console. Install `scrap-net` on boards that exchange FTN mail. These are native executables. Use the same release on participating boards.
+The installer puts the door (`scrap-league`), local console (`scrap-sysop`), and FTN worker (`scrap-net`) in `bin/` under that directory. The guides and OpenDoors license go in `share/doc/ScrapLeague/`. Use the same release on participating boards.
+
+The examples below assume the installed `bin` directory is on your `PATH`. For BBS menu entries and scheduled jobs, use absolute paths if needed. You can remove the source and build directories after installation.
 
 ## Choose leagues for this BBS
 
@@ -26,8 +28,13 @@ Start the sysop console, door nodes, and mail jobs from the same writable direct
 ```sh
 mkdir -p /bbs/sl
 cd /bbs/sl
+export PATH="/opt/scrap-league/bin:$PATH"
 scrap-sysop
 ```
+
+To try a local game, run `scrap-league -LOCAL -USERNAME Wrench` from the same directory.
+
+To upgrade, stop the door and mail jobs, close the console, and back up the databases. Repeat the build and install commands with the same prefix. Installation leaves the databases alone.
 
 If the programs start in different working directories, you can point them all to the same file by setting `SCRAP_LEAGUE_CONFIG` to its absolute path, such as `/bbs/sl/scrap-sysop.db`.
 

@@ -37,16 +37,16 @@ A local league starts when the first coach joins. Computer teams fill the openin
 
 For InterBBS play, use `scrap-sysop` to host or join a league and [set up packet delivery](docs/sysop.md#wire-up-the-mailer). The hub runs the games on one shared schedule. Each BBS receives the films and calculates its records locally. Schedule `scrap-net --league winter run` for a league named `winter`.
 
+For a [source build](docs/sysop.md#install-the-door-and-worker), install the programs and guides with `cmake --install build --config Release --prefix /opt/scrap-league`. Choose your own prefix and keep the league databases in a separate writable directory, such as `/bbs/sl`.
+
 Select the league registered in the local sysop console and pass the node's OpenDoors drop file.
 
 ```sh
 cd /bbs/sl
-/path/to/scrap-league --league winter -D /bbs/node1/door32.sys
+/opt/scrap-league/bin/scrap-league --league winter -D /bbs/node1/door32.sys
 ```
 
 To create and name the default local league, choose **D** in `scrap-sysop`. A launcher without `--league` uses `SCRAP_LEAGUE_DB` or the default `scrap-league.db` in its working directory.
 
 OpenDoors handles the caller connection and return to the board. The game
 identifies a coach by the caller's handle, falling back to the caller name.
-
-For a source build, the sysop guide covers CMake, OpenDoors and SQLite. [Build instructions](docs/sysop.md#install-the-door-and-worker)
