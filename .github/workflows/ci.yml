@@ -54,21 +54,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out OpenDoors
-        uses: actions/checkout@v7
-        with:
-          repository: RealDeuce/OpenDoors
-          ref: 89ee47d69558e9ea512169d7c98d7e9001e76792
-          path: OpenDoors
-          persist-credentials: false
-
       - name: Configure Linux
         if: runner.os == 'Linux'
         run: >-
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
           -DBUILD_TESTING=ON
-          -DOPENDOORS_SOURCE_DIR=OpenDoors
           -DCMAKE_REQUIRE_FIND_PACKAGE_Python3=ON
 
       - name: Build static SQLite for MSVC
@@ -80,7 +71,6 @@ jobs:
         run: >-
           cmake -S . -B build -G "Visual Studio 17 2022" -A x64
           -DBUILD_TESTING=ON
-          -DOPENDOORS_SOURCE_DIR=OpenDoors
           "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           -DVCPKG_TARGET_TRIPLET=x64-windows-static
           -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
@@ -99,8 +89,9 @@ jobs:
             Copy-Item "build/Release/$program.exe" $package
           }
           Copy-Item docs/player.md, docs/sysop.md, docs/coordinator.md $package
-          Copy-Item OpenDoors/LICENSE package/OpenDoors-LICENSE.txt
-          $toolkit = git -C OpenDoors rev-parse HEAD
+          $openDoors = "build/_deps/opendoors-src"
+          Copy-Item "$openDoors/LICENSE" package/OpenDoors-LICENSE.txt
+          $toolkit = git -C $openDoors rev-parse HEAD
           @"
           Scrap League for Windows x64
 

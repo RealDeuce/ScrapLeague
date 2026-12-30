@@ -6,10 +6,12 @@ A member BBS provides the door, saves its coaches’ workshop edits, and exchang
 
 On Windows x64, extract the **ScrapLeague-Windows-x64** download to a writable directory. Open PowerShell there and run `.\scrap-league.exe -LOCAL -USERNAME Wrench` to try a local game. Use the same username on later visits to return to your team.
 
-For a source build, use CMake, C11 and C++17 compilers, system SQLite with JSON support, and an existing OpenDoors 6.3 checkout. The default checkout is `~/src/OpenDoors`. Set `OPENDOORS_SOURCE_DIR` when configuring if yours is elsewhere. CMake embeds the CP437 title and menu art in the door.
+For a source build, use CMake, Git, C11 and C++17 compilers, and system SQLite with JSON support. CMake uses `FetchContent` to fetch the OpenDoors revision pinned in `CMakeLists.txt` and embeds the CP437 title and menu art in the door.
+
+For an offline build, add `-DFETCHCONTENT_SOURCE_DIR_OPENDOORS=/path/to/OpenDoors` to the configure command. This uses your checkout as-is, so check out the pinned revision first to match the standard build.
 
 ```sh
-cmake -S . -B build -DOPENDOORS_SOURCE_DIR="$HOME/src/OpenDoors"
+cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
 ./build/scrap-league -LOCAL -USERNAME Wrench
