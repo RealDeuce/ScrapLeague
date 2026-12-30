@@ -34,6 +34,8 @@ The home team attacks right toward Y5–Y9. The brackets mark the robot under in
 
 Seeking or inspecting pauses playback. After a goal the score holds while the robots return to their starting squares and the ball returns to centre. At full time, press **Space** to watch again.
 
+If your local terminal shrinks below 80×24 during playback, enlarge it and press **Space** to redraw the paused film. Press **Space** again to resume. If the BBS reports a smaller screen than you have, press **Space** at the size warning to continue.
+
 ## Fit parts
 
 Open **W → P** to fit a drive or magnet to the selected robot. Several robots can use the same part. Their combined equipment must fit within 17 weight and 15 power. Refitting is free and preserves the robot’s learned skills.

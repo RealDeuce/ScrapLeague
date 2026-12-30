@@ -1,8 +1,14 @@
 """Local door playback, workshop, and season rollover."""
+import fcntl
+import os
 import re
+import select
 import sqlite3
+import struct
+import subprocess
 import sys
 import tempfile
+import termios
 import time
 from contextlib import closing
 from pathlib import Path
@@ -13,6 +19,74 @@ door = str(Path(sys.argv[1]).resolve())
 period = 14 * 86400
 
 session = partial(door_session, door)
+
+
+def check_local_input(root):
+    path = root / "local"
+    path.mkdir()
+    env = dict(os.environ, SCRAP_LEAGUE_DB="board.db", SCRAP_LEAGUE_CONFIG="sysop.db")
+    args = [door, "-LOCAL", "-USERNAME", "Wrench"]
+    # EOF must drain completed lines without committing the half-typed team.
+    result = subprocess.run(args, cwd=path, env=env, input=b"\r\nCoach\r\nUnfinished",
+                            stdout=subprocess.DEVNULL, timeout=5)
+    assert result.returncode == 1
+    with closing(sqlite3.connect(path / "board.db")) as db:
+        assert db.execute("SELECT label FROM names").fetchall() == [(b"Coach",)]
+
+    # A fixed size from the launcher can be acknowledged once for the session.
+    drop = path / "DOORDROP.INI"
+    drop.write_text("FILE_TIME=2026-12-30T12:00:00-05:00\nSYS_SOFTWARE=Fixture\n"
+                    "SYS_NODE_NUM=1\nSYS_NAME=Test\nSYS_OP=Operator\nCOMM_TYPE=local\n"
+                    "TERM_TYPE=ansi\nTERM_COLS=80\nTERM_ROWS=23\n")
+    fixed = subprocess.run([door, "-D", str(drop.resolve())], cwd=path, env=env,
+                           input=b" \rCoach\rRovers\rOne\rTwo\rThree\rq",
+                           stdout=subprocess.PIPE, check=True, timeout=5)
+    assert fixed.stdout.count(b"Reported size is 80x23.") == 1
+    assert b"Return to BBS" in fixed.stdout
+
+    # The local renderer measures stdout independently of the input stream.
+    master, slave = os.openpty()
+    with os.fdopen(master, "rb", buffering=0) as output, os.fdopen(slave, "wb") as tty:
+        def resize(columns, rows):
+            fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+
+        resize(80, 23)
+        with subprocess.Popen(args, cwd=path, env=env, stdin=subprocess.PIPE, stdout=tty) as proc:
+            def screen(keys, marker):
+                proc.stdin.write(keys)
+                proc.stdin.flush()
+                data = b""
+                deadline = time.monotonic() + 5
+                while marker not in data:
+                    left = deadline - time.monotonic()
+                    assert left > 0 and select.select([output], [], [], left)[0], (marker, data[-300:])
+                    data += output.read(8192)
+                return data
+
+            try:
+                assert b"80x24" in screen(b"", b"Retry")
+                resize(80, 24)
+                screen(b" ", b"Play")
+                assert b"team name" in screen(b"\r", b"Name: ")
+                screen(b"Forge\r\nOne\r\nTwo\r\nThree\r\n", b"Return to BBS")
+                screen(b"s1", b"Back")
+                assert b"Pause" in screen(b" ", b"Back")
+                # Resize between frames. Even with enough room the old pitch is stale.
+                time.sleep(0.05)
+                resize(90, 28)
+                assert b"MATCH FILM" in screen(b"", b"Back")
+                resize(79, 24)
+                screen(b"", b"Retry")
+                resize(80, 24)
+                paused = screen(b" ", b"Back")
+                assert b"MATCH FILM" in paused and b"Play " in paused
+                screen(b"q", b"Return to BBS")
+                proc.stdin.write(b"q")
+                proc.stdin.flush()
+                assert proc.wait(timeout=5) == 0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
 
 
 def advance(path, seasons):
@@ -59,6 +133,10 @@ def make_board(path, second):
             screen("h", "[Z] cancel.")
             screen("l", "press Enter alone")
             assert "Home L13" in screen("13\r", "Next robot")
+            for invalid in ("", "14", "130", "1x3"):
+                screen("h", "[Z] cancel.")
+                screen("i", "press Enter alone")
+                assert "Home L13" in screen(invalid + "\r", "Next robot")
             screen("h", "[Z] cancel.")
             screen("i", "press Enter alone")
             assert "Home I6" in screen("6\r", "Next robot")
@@ -112,6 +190,9 @@ def check_playback(root):
         teams = ("Washington Generals", "Flying Fathers", "The King and His Court", "Lashings World XI", "Barbarian F.C.")
         shelf = screen("b", "[Q] Back")
         assert "[6]" in shelf and "Default" in shelf
+        screen("6", "Name: ")
+        assert "35 printable" in screen("A"*36 + "\r", "Press space.")
+        assert "A"*35 not in screen(" ", "[Q] Back")
         screen("6", "Name: ")
         assert "Flänk" in screen("Flänk\r", "Return to BBS")
         assert "Flänk" in screen("w", "Next robot")
@@ -184,6 +265,7 @@ def check_playback(root):
 
 with tempfile.TemporaryDirectory(prefix="sl-door-") as tmp:
     root = Path(tmp)
+    check_local_input(root)
     check_playback(root)
     a, b = root / "alpha", root / "beta"
     make_board(a, True)

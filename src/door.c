@@ -18,28 +18,48 @@
 enum { BODY_INK = 7, BRACKET_INK = 3, KEY_INK = 14, ACTION_INK = 15,
        LABEL_INK = 11, VALUE_INK = 15 };
 
+enum { SCREEN_COLS = 80, SCREEN_ROWS = 24 };
+typedef struct { char glyph; unsigned char color; } Ink;
+static Ink pending[SCREEN_COLS-1];
 static size_t line_columns;
+
+/* A row fits before the wrap column. Empty pitch cells inherit the
+   previous ink so runs of grass need only one color change. */
+static void print_cells(const Ink *cells,int count)
+{
+    char text[SCREEN_COLS-1];
+    tODLiteralRun runs[SCREEN_COLS-1];
+    int n = 0, ink = BODY_INK;
+    for (int i = 0; i < count; ++i) {
+        if (cells[i].glyph) ink = cells[i].color;
+        text[i] = cells[i].glyph ? cells[i].glyph : ' ';
+        if (!n || runs[n-1].attribute != ink)
+            runs[n++] = (tODLiteralRun){text+i,0,(BYTE)ink};
+        ++runs[n-1].size;
+    }
+    if (n) od_print_batch(runs,n);
+}
+
+static void flush_line(void)
+{
+    print_cells(pending,(int)line_columns);
+    line_columns = 0;
+}
 
 static void run(int ink,const char *text,size_t length)
 {
-    char buf[80];
-    size_t room = sizeof buf - 1 - line_columns;
+    size_t room = SCREEN_COLS - 1 - line_columns;
     if (length > room) length = room;
-    if (!length) return;
     for (size_t i = 0; i < length; ++i) {
         unsigned char c = text[i];
-        buf[i] = c < 32 || c == 127 ? '?' : (char)c;
+        pending[line_columns++] = (Ink){c < 32 || c == 127 ? '?' : (char)c,(BYTE)ink};
     }
-    buf[length] = 0;
-    od_set_color(ink,0);
-    od_disp_str(buf);
-    line_columns += length;
 }
 
 static void end_line(void)
 {
+    flush_line();
     od_disp_str("\r\n");
-    line_columns = 0;
 }
 
 static void column_headings(const char *text)
@@ -103,8 +123,9 @@ static void menu(const char *format,...)
 /* Leave the cursor beside the last item until the caller chooses a key. */
 static int read_choice(const char *keys)
 {
+    flush_line();
     int key = od_get_answer(keys);
-    end_line();
+    od_disp_str("\r\n");
     return key;
 }
 
@@ -121,9 +142,35 @@ static void numbered_key(int n)
     menu_text(key);
 }
 
+/* Return true if a resize interrupted the current screen. */
+static bool wait_for_screen(void)
+{
+    static bool accepted_report = false;
+    tODGeometry size;
+    bool interrupted = false;
+    while (od_get_geometry(&size)) {
+        bool narrow = size.columns < SCREEN_COLS;
+        bool short_screen = size.rows < SCREEN_ROWS;
+        if (!narrow && !short_screen) break;
+        /* A drop-file value cannot change during the session. Let a caller
+           with a larger actual display acknowledge that report once. */
+        bool live = (narrow && size.column_source == OD_SIZE_DETECTED)
+                 || (short_screen && size.row_source == OD_SIZE_DETECTED);
+        if (!live && accepted_report) break;
+        interrupted = true;
+        od_clr_scr();
+        line("Scrap League needs 80x24.");
+        if (!live) line("Reported size is %dx%d.",size.columns,size.rows);
+        const char *legend = live ? "[Space] Retry   [Q] Quit" : "[Space] Continue   [Q] Quit";
+        if (menu_choice(" Q",legend) != ' ') od_exit(0,FALSE);
+        if (!live) accepted_report = true;
+    }
+    return interrupted;
+}
+
 static void draw_art(const unsigned char *picture)
 {
-    if (od_control.user_ansi || od_control.user_avatar) {
+    if (od_supports_cursor()) {
         od_disp_emu((const char *)picture,TRUE);
         od_set_color(7,0);
         line("");
@@ -132,31 +179,35 @@ static void draw_art(const unsigned char *picture)
 
 static bool title_screen(void)
 {
+    wait_for_screen();
     od_set_color(7,0);
     od_clr_scr();
     line("");
-    if (od_control.user_ansi || od_control.user_avatar) draw_art(art_title);
+    if (od_supports_cursor()) draw_art(art_title);
     else {
         line("SCRAP LEAGUE");
         line("");
     }
-    int key = menu_choice("\r\n Q","                         [Enter] Play     [Q] Quit");
-    return key != 'Q' && key != 0;
+    menu_text("                         [Enter] Play     [Q] Quit");
+    flush_line();
+    char key[2];
+    tODReadOptions options = {0};
+    options.flags = OD_READ_DEFAULT | OD_READ_NEWLINE;
+    options.default_value = ' ';
+    return od_read_prompt(key,sizeof key," Q",&options) == OD_READ_OK && *key == ' ';
 }
 
 static void heading(const char *title)
 {
+    wait_for_screen();
     od_set_color(7,0);
     od_clr_scr();
-    od_set_color(14,1);
-    od_disp_str("  SCRAP LEAGUE  ");
-    od_set_color(15,1);
+    run(0x10 | KEY_INK,"  SCRAP LEAGUE  ",16);
     char panel[64];
     snprintf(panel,sizeof panel,"  %-58.58s",title);
-    od_disp_str(panel);
-    od_set_color(14,0);
-    od_disp_str("\xb2\xb1\xb0\r\n");
-    od_set_color(7,0);
+    run(0x10 | VALUE_INK,panel,strlen(panel));
+    run(KEY_INK,"\xb2\xb1\xb0",3);
+    end_line();
     line("");
 }
 static void notice(const char *message)
@@ -174,18 +225,25 @@ static void db_error(int rc)
     line("League database: %s",sqlite3_errstr(rc));
     notice("Return to the clubhouse and try again.");
 }
-static void input_label(char input[NAME_SIZE])
+static bool input_label(char input[NAME_SIZE])
 {
-    od_set_color(LABEL_INK,0);
-    od_disp_str("Name: ");
+    od_write_literal("Name: ",6,LABEL_INK);
     od_set_color(VALUE_INK,0);
-    od_input_str(input,NAME_SIZE-1,32,254);
+    tODReadOptions options = {0};
+    options.flags = OD_READ_ECHO | OD_READ_NEWLINE;
+    int status = od_read_prompt(input,NAME_SIZE,NULL,&options);
+    if (status != OD_READ_OK) {
+        if (status == OD_READ_ERROR) od_exit(1,FALSE);
+        notice("Use at most 35 printable CP437 characters.");
+        return false;
+    }
     char *start=input;
     while(*start==' ') ++start;
     size_t length=strlen(start);
     while(length && start[length-1]==' ') --length;
     memmove(input,start,length);
     input[length]=0;
+    return true;
 }
 
 static int register_roster(sqlite3 *db, const char *account, RosterNames *names)
@@ -218,7 +276,7 @@ static int register_roster(sqlite3 *db, const char *account, RosterNames *names)
         else line("Enter saves this name permanently. Use 1 to %d characters.",NAME_SIZE-1);
         line("");
         draw_art(art_bench);
-        input_label(input);
+        if (!input_label(input)) continue;
         if (!valid_label(input)) {
             notice("Please enter a printable name with at least one visible character.");
             continue;
@@ -271,8 +329,7 @@ enum { TL = 0xda, TR = 0xbf, BL = 0xc0, BR = 0xd9, HBAR = 0xc4, VBAR = 0xb3,
        T_DOWN = 0xc2, T_UP = 0xc1,
        SPOT = 0xfa, SCRAP = 0xb1, BALL = 0xe9, NETTING = 0xb0,
        LEFT_TRACK = 0xde, RIGHT_TRACK = 0xdd };
-_Static_assert(PITCH_COLS < 80, "keep the terminal's wrap column clear");
-typedef struct { char glyph; unsigned char color; } Ink;
+_Static_assert(PITCH_COLS < SCREEN_COLS, "keep the terminal's wrap column clear");
 typedef struct { Ink cell[PITCH_COLS]; } PitchRow;
 
 static void put(PitchRow *row, int x, int glyph, int color)
@@ -283,30 +340,9 @@ static void bar(PitchRow *row, int x, int end, int color)
 {
     for (; x <= end; ++x) put(row,x,HBAR,color);
 }
-static void print_span(const PitchRow *row, int first, int end)
-{
-    /* Spaces inherit the preceding ink so each group goes over the line
-       with one color change, including on a slow BBS connection. */
-    char run[PITCH_COLS+1];
-    int len = 0, ink = PAINT;
-    od_set_color(ink,0);
-    for (int x = first; x < end; ++x) {
-        Ink cell = row->cell[x];
-        if (cell.glyph && cell.color != ink) {
-            run[len] = 0;
-            od_disp_str(run);
-            len = 0;
-            ink = cell.color;
-            od_set_color(ink,0);
-        }
-        run[len++] = cell.glyph ? cell.glyph : ' ';
-    }
-    run[len] = 0;
-    od_disp_str(run);
-}
 static void print_row(const PitchRow *row)
 {
-    print_span(row,0,PITCH_COLS);
+    print_cells(row->cell,PITCH_COLS);
     od_disp_str("\r\n");
 }
 static void field_lines(PitchRow *row, int scan)
@@ -381,11 +417,13 @@ static Point pick_square(const Team *t, int bot, bool home)
     if (col != 'Z') {
         field("Column ","%c",col);
         line(". Enter row 1-13, or press Enter alone to cancel.");
-        char text[3] = "";
+        INT32 rank;
+        tODReadOptions options = {0};
+        options.flags = OD_READ_ECHO | OD_READ_NEWLINE;
         od_disp_str("Row: ");
-        od_input_str(text,2,'0','9');
-        int rank = atoi(text);
-        if (rank >= 1 && rank <= HEIGHT) return (Point){col-'A',rank-1};
+        /* Blank or invalid input cancels without accepting a numeric prefix. */
+        if (od_read_integer(&rank,1,HEIGHT,NULL,&options,-1) == OD_READ_OK)
+            return (Point){col-'A',rank-1};
     }
     return (Point){WIDTH,HEIGHT};
 }
@@ -576,8 +614,7 @@ static void team_books(sqlite3 *db,const char *coach)
                 line(rename ? "New name for the active playbook. Enter alone cancels." :
                               "Name the copy of your active playbook. Enter alone cancels.");
                 line("");
-                input_label(label);
-                if(!*label) continue;
+                if(!input_label(label) || !*label) continue;
                 if(!valid_label(label)) { notice("Use a printable playbook name."); continue; }
             }
             rc=rename ? rename_book(db,coach,slot,label) :
@@ -680,7 +717,7 @@ enum { TURN_MS = 250, GOAL_HOLD_MS = 750, RETURN_MS = 125, RETURN_STEPS = 8,
 
 /* During playback send only changed squares. The home/away markings and
    coordinate labels stay on screen for the entire match. */
-static void update_pitch(const Frame *before,const Frame *after,int selected)
+static bool update_pitch(const Frame *before,const Frame *after,int selected)
 {
     for (int y = 0; y < HEIGHT; ++y) {
         PitchRow old = {0}, next = {0};
@@ -696,12 +733,13 @@ static void update_pitch(const Frame *before,const Frame *after,int selected)
                 }
             }
             if (first >= 0) {
-                od_set_cursor(FIRST_PITCH_ROW+y,first+1);
-                print_span(&next,first,left);
+                if (!od_try_set_cursor(FIRST_PITCH_ROW+y,first+1)) return false;
+                print_cells(next.cell+first,left-first);
                 first = -1;
             }
         }
     }
+    return true;
 }
 
 static Point return_position(Point from,Point home,int step)
@@ -754,7 +792,7 @@ static int film_key(bool playing,DWORD seconds,WORD ms)
     if (!playing) return od_get_answer(keys);
     tODInputEvent event;
     /* A slow terminal can spend the whole frame drawing. Still accept a key. */
-    BOOL queued = od_get_input(&event,0,GETIN_NORMAL);
+    BOOL queued = od_poll_input(&event,GETIN_NORMAL,NULL,NULL);
     while (queued || od_get_input_until(&event,seconds,ms,GETIN_NORMAL)) {
         queued = FALSE;
         int c = toupper((unsigned char)event.chKeyPress);
@@ -774,8 +812,15 @@ static void watch(sqlite3 *db,const Fixture *m, const Replay *replay, const bool
     bool playing = false, redraw = true;
     int return_step = 0;
     INT controls_row = 0, controls_col = 0;
+    BOOL local = FALSE;
+    od_get_launch_info(&local,NULL,NULL,NULL);
+    DWORD generation = 0;
     Frame previous;
     for (;;) {
+        if (wait_for_screen()) {
+            playing = false;
+            redraw = true;
+        }
         const Frame *record = &replay->turn[n];
         DWORD seconds = 0;
         WORD ms = 0;
@@ -796,16 +841,19 @@ static void watch(sqlite3 *db,const Fixture *m, const Replay *replay, const bool
             display.owner = -1;
         }
         const Frame *f = &display;
-        if (redraw || !(od_control.user_ansi || od_control.user_avatar)) {
+        /* Chat, time warnings and resizes can invalidate the previous frame. */
+        if (!od_supports_cursor() || generation != od_screen_generation(!local))
             redraw = true;
+        if (!redraw && (!update_pitch(&previous,f,id) || !od_try_set_cursor(SCORE_ROW,1))) {
+            redraw = true;
+            continue; /* Recheck the window before drawing the whole pitch. */
+        }
+        if (redraw) {
             od_clr_scr();
             field("MATCH FILM   123  ","%.25s",names[0].team);
             field("   vs   ","%.25s",names[1].team);
             line("  ABC");
             pitch(f,id);
-        } else {
-            update_pitch(&previous,f,id);
-            od_set_cursor(SCORE_ROW,1);
         }
         previous = display;
         film_status(m,f,n,id,return_step != 0,replay->turn[0].pos[id],mine[id/SQUAD],!redraw);
@@ -818,12 +866,14 @@ static void watch(sqlite3 *db,const Fixture *m, const Replay *replay, const bool
             menu("[Space] %-10s [N] Next   [P] Previous   [G] Next goal/end   [K] Kickoff",
                  playing ? "Pause" : n == TURNS ? "Play again" : "Play");
             menu_text("[1-3/A-C] Inspect robot   [Q] Back");
+            flush_line();
             od_get_cursor(&controls_row,&controls_col);
-        } else {
-            od_set_cursor(controls_row,controls_col);
+        } else if (!od_try_set_cursor(controls_row,controls_col)) {
+            redraw = true;
+            continue;
         }
+        generation = od_screen_generation(!local);
         int c = film_key(playing,seconds,ms);
-        line_columns = 0;
         if (!c) {
             if (!playing) return;
             if (record->scored >= 0 && return_step < RETURN_STEPS) ++return_step;
@@ -1294,6 +1344,7 @@ int main(int argc, char **argv)
     od_parse_cmd_line(argc,argv);
     if (od_control.od_force_local && od_control.user_name[0])
         od_control.od_disable |= DIS_NAME_PROMPT;
+    od_control.od_disable |= OD_EOF_DISCONNECT;
     od_init();
     od_control.od_no_ra_codes = TRUE;
     const char *name = od_control.user_handle[0] ? od_control.user_handle : od_control.user_name;
