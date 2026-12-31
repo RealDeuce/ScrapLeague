@@ -33,17 +33,17 @@ Use an 80×24 ANSI terminal with CP437 graphics. Press **Enter** at the title sc
 
 ## Run the door on a BBS
 
-A local league starts when the first coach joins. Computer teams fill the opening draw to six teams. The door catches up on scheduled games when a coach enters. For an optional nightly run, use `scrap-league --maint`.
+For a [source build](docs/sysop.md#install-the-door-and-worker), install directly into the writable door directory with `cmake --install build --config Release --prefix /bbs/sl`. Run all three programs from that directory.
 
-For InterBBS play, use `scrap-sysop` to host or join a league and [set up packet delivery](docs/sysop.md#wire-up-the-mailer). The hub runs the games on one shared schedule. Each BBS receives the films and calculates its records locally. Schedule `scrap-net --league winter run` for a league named `winter`.
+A local league starts when the first coach joins. Computer teams fill the opening draw to six teams. The door catches up on scheduled games when a coach enters. For an optional nightly run, use `./scrap-league --maint`.
 
-For a [source build](docs/sysop.md#install-the-door-and-worker), install the programs and guides with `cmake --install build --config Release --prefix /opt/scrap-league`. Choose your own prefix and keep the league databases in a separate writable directory, such as `/bbs/sl`.
+For InterBBS play, use `scrap-sysop` to host or join a league and [set up packet delivery](docs/sysop.md#wire-up-the-mailer). The hub runs the games on one shared schedule. Each BBS receives the films and calculates its records locally. Schedule `./scrap-net --league winter run` for a league named `winter`.
 
 Select the league registered in the local sysop console and pass the node's OpenDoors drop file.
 
 ```sh
 cd /bbs/sl
-/opt/scrap-league/bin/scrap-league --league winter -D /bbs/node1/door32.sys
+./scrap-league --league winter -D /bbs/node1/door32.sys
 ```
 
 To create and name the default local league, choose **D** in `scrap-sysop`. A launcher without `--league` uses `SCRAP_LEAGUE_DB` or the default `scrap-league.db` in its working directory.

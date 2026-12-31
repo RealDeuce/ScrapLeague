@@ -18,10 +18,10 @@ Save a complete replacement of the file before the next mail run. For unattended
 
 ## Process a mail cycle
 
-Schedule **run** even on days when nobody logs in. It imports league packets, settles scheduled games, and dispatches replies in one pass. Each BBS can [configure its own mail delivery](sysop.md#wire-up-the-mailer). If you accept packets without netmail, restrict inbound access to trusted feeds. The hub can match the packet’s claimed address and board number against the directory, but only a mail envelope supplies a separate sender address.
+Schedule **run** from the door directory even on days when nobody logs in. It imports league packets, settles scheduled games, and dispatches replies in one pass. Each BBS can [configure its own mail delivery](sysop.md#wire-up-the-mailer). If you accept packets without netmail, restrict inbound access to trusted feeds. The hub can match the packet’s claimed address and board number against the directory, but only a mail envelope supplies a separate sender address.
 
 ```sh
-scrap-net --league winter run
+./scrap-net --league winter run
 ```
 
 The first team to claim a name at the hub keeps it. If another board submits the same name, the hub returns the catalog and the coach can choose a replacement at their BBS. The replacement keeps the same team ID.
@@ -45,8 +45,8 @@ To cut a season short, use **F** on the hub’s sysop console. The interrupted s
 Requeue the catalog and full film history for one participating board, then dispatch. A member that already has some games can import the entire replay stream again without doubling any score or player total.
 
 ```sh
-scrap-net --league winter resync 1:100/2
-scrap-net --league winter run
+./scrap-net --league winter resync 1:100/2
+./scrap-net --league winter run
 ```
 
 For a missing configuration, the member sysop can run **resubmit**, followed by **run**. This re-enrolls the board, requests its full archive, and resends its teams’ last submissions. Inspect the worker’s exit status and mailer logs after a delivery failure. Keep private queues and attachments until the mailer confirms transfer. Back up the authoritative database, including frozen playoff rosters, revision tracking, and delivery cursors. A member’s scouting archive carries only the private lineups belonging to that board.

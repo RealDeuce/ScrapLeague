@@ -595,8 +595,11 @@ with tempfile.TemporaryDirectory(prefix="sl-len-") as tmp:
         name="SW010001.WIN"
         out="x"*(length-len(os.fsencode(board/name))-1)
         (board/out).mkdir(exist_ok=True)
-        keys="e\nwinter\nboard.db\nq\n" if register else ""
-        subprocess.run([sysop],cwd=board,input=keys+f"m\nin\n{out}\nm\nn\n{mailer}\nq\n",
+        if register:
+            keys=f"e\nwinter\nboard.db\nq\nm\nin\n{out}\nm\nn\n{mailer}\nq\n"
+        else:
+            keys=f"m\no\n{out}\nm\n{mailer}\nq\nq\n"
+        subprocess.run([sysop],cwd=board,input=keys,
                        text=True,capture_output=True,check=True,timeout=10)
         return board/out
     for limit,mailer,prefix in [(70,"BINKLEY",b"^"),(71,"FRONTDOOR",b"")]:

@@ -1,12 +1,16 @@
 """Exercise league selection, season operations and withdrawals across real door sessions."""
 from contextlib import closing
+import fcntl
 import json
 import os
 from pathlib import Path
+import select
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 from unittest.mock import patch
 
@@ -55,6 +59,40 @@ def mail(path,name):
         result.append((data["kind"],f))
         msg.unlink()
     return result
+
+def edit_outbound(path):
+    # OpenDoors opens the controlling terminal for local editing.
+    def acquire_tty():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    master, slave = os.openpty()
+    with os.fdopen(master, "r+b", buffering=0) as screen, os.fdopen(slave, "r+b", buffering=0) as tty:
+        fcntl.ioctl(tty, termios.TIOCSWINSZ, struct.pack("HHHH",24,80,0,0))
+        with subprocess.Popen([admin], stdin=tty, stdout=tty, stderr=tty, cwd=path,
+                              preexec_fn=acquire_tty) as proc:
+            def step(keys, marker):
+                screen.write(keys)
+                output = b""
+                deadline = time.monotonic()+5
+                while marker not in output:
+                    left = deadline-time.monotonic()
+                    assert left > 0 and select.select([screen],[],[],left)[0], (marker,output[-400:])
+                    output += screen.read(4096)
+                return output
+            try:
+                step(b"m\n",b"Edit one setting")
+                step(b"o\n",b"Esc Cancel")
+                # Insert before the last letter, then correct a typo in the same draft.
+                assert b"Choose an existing directory" in step(b"\x1b[Dnew-x\r",b"Esc Cancel")
+                assert b"new-o" in step(b"\x1b[D\b\r",b"Edit one setting")
+                step(b"o\n",b"Esc Cancel")
+                step(b"\x15discard\x1b",b"Edit one setting")
+                screen.write(b"q\nq\n")
+                assert proc.wait(timeout=5)==0
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
 
 with tempfile.TemporaryDirectory(prefix="slop-") as tmp:
     root=Path(tmp)
@@ -151,13 +189,26 @@ with tempfile.TemporaryDirectory(prefix="slop-") as tmp:
         board(path)
         for name in ("north","south"): create(path,name,kind,name[:2])
         call(worker,"--league","north","run",ok=False)
-        screen=call(admin,keys="m\ni\no\nm\n\n\nq\n",cwd=path)
+        screen=call(admin,keys="m\ni\nmissing\no\nm\n\n\nq\n",cwd=path)
+        assert "Choose an existing directory" in screen
         assert "FrontDoor/Attach" in screen and "FLAGS KFS" in screen
         assert "Outbound mailer [Binkley]" in screen and "outbound Binkley)" in screen
-        screen=call(admin,keys="m\n\n\n\n\nf\nm\n\n\n\n\n\nq\n",cwd=path)
+        screen=call(admin,keys="m\nm\nf\nq\nq\n",cwd=path)
         assert "Outbound mailer [FrontDoor/Attach]" in screen
         assert "outbound FrontDoor/Attach)" in screen
         assert sql(path/"sysop.db","SELECT inbound,outbound,netmail,direct,mailer FROM ftn_settings")==[("i","o","m",0,"FRONTDOOR")]
+
+    (m/"new-o").mkdir()
+    edit_outbound(m)
+    def saved_mail():
+        return sql(m/"sysop.db","SELECT inbound,outbound,netmail,direct,mailer FROM ftn_settings")
+    assert saved_mail()==[("i","new-o","m",0,"FRONTDOOR")]
+    call(admin,keys="m\ni\nmissing\n\nq\n",cwd=m)
+    assert saved_mail()==[("i","new-o","m",0,"FRONTDOOR")]
+    call(admin,keys="m\no\no\nn\nNONE\nq\nq\n",cwd=m)
+    assert saved_mail()==[("i","o",None,1,"NONE")]
+    call(admin,keys="m\nn\nm\nd\nn\nm\nf\nq\nq\n",cwd=m)
+    assert saved_mail()==[("i","o","m",0,"FRONTDOOR")]
 
     # A second host can mount this BBS directory under another path.
     # Its launcher, mail directories and pending withdrawals all use that mount.

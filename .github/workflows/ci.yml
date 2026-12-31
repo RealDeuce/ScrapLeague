@@ -84,14 +84,10 @@ jobs:
       - name: Package and smoke-test the Windows door and utilities
         if: runner.os == 'Windows'
         run: |
-          $package = New-Item -ItemType Directory -Path package
-          foreach ($program in 'scrap-league', 'scrap-sysop', 'scrap-net') {
-            Copy-Item "build/Release/$program.exe" $package
-          }
-          Copy-Item docs/player.md, docs/sysop.md, docs/coordinator.md $package
-          $openDoors = "build/_deps/opendoors-src"
-          Copy-Item "$openDoors/LICENSE" package/OpenDoors-LICENSE.txt
-          $toolkit = git -C $openDoors rev-parse HEAD
+          $package = Join-Path $PWD package
+          cmake --install build --config Release --prefix $package
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $toolkit = git -C build/_deps/opendoors-src rev-parse HEAD
           @"
           Scrap League for Windows x64
 

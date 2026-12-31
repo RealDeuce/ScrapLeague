@@ -2,18 +2,25 @@
 #include "net_worker.hpp"
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <thread>
 #include <cerrno>
 #include <cstdio>
 #include <system_error>
 #include <ctime>
 #include <filesystem>
 #include <iostream>
+#include <iterator>
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <io.h>
+#else
+#include <unistd.h>
 #endif
+#include <OpenDoor.h>
 
 namespace {
 using namespace net;
@@ -121,56 +128,178 @@ std::string outbound_label(const std::string &mailer)
     return "None";
 }
 
+// Use the standalone editor only for a local console. Piped input must
+// never cause a prompt on the process's controlling terminal.
+std::string edit_path(const std::string &label,const std::string &current,bool retry)
+{
+#ifdef _WIN32
+    bool interactive=_isatty(_fileno(stdin)) && _isatty(_fileno(stdout));
+#else
+    bool interactive=isatty(STDIN_FILENO) && isatty(STDOUT_FILENO);
+#endif
+    std::unique_ptr<tODTerminal,decltype(&od_terminal_close)> terminal(
+        interactive ? od_terminal_open() : nullptr,od_terminal_close);
+    if(!terminal) {
+        if(retry) std::cout<<"Choose an existing directory.\n";
+        return prompt(label+" (Enter cancels)");
+    }
+
+    constexpr size_t width=76;
+    std::unique_ptr<tODCanvas,decltype(&od_canvas_free)> canvas(od_canvas_create(width,6),od_canvas_free);
+    require(bool(canvas),"cannot create path editor");
+    auto put=[&](size_t x,int y,char32_t c,BYTE ink) {
+        tODGlyph glyph={DWORD(c),1,ink,0,0};
+        od_canvas_put(canvas.get(),WORD(x),WORD(y),&glyph);
+    };
+    auto caption=[&](int y,const std::string &s) {
+        for(size_t i=0;i<s.size();++i) put(i,y,s[i],11);
+    };
+    caption(0,label);
+    if(retry) caption(3,"Choose an existing directory.");
+    caption(4,"Left/Right  Home/End  Backspace/Delete  Ctrl-U Clear");
+    caption(5,"Enter Save   Esc Cancel");
+
+    auto value=std::filesystem::path(current).u32string();
+    size_t cursor=value.size(),first=0;
+    for(;;) {
+        if(cursor<first) first=cursor;
+        if(cursor>=first+width) first=cursor-width+1;
+        for(size_t i=0;i<width;++i) {
+            size_t pos=first+i;
+            put(i,2,pos<value.size() ? value[pos] : U' ',pos==cursor ? 0x70 : 0x1f);
+        }
+        require(od_canvas_present(canvas.get(),terminal.get(),OD_CANVAS_UTF8,0,0),"cannot display path editor");
+        DWORD key;
+        BOOL extended;
+        int ready;
+        while(!(ready=od_terminal_poll(terminal.get(),&key,&extended)))
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        if(ready<0) throw EndInput{};
+        if(extended) {
+            if(key==OD_KEY_LEFT && cursor) --cursor;
+            if(key==OD_KEY_RIGHT && cursor<value.size()) ++cursor;
+            if(key==OD_KEY_HOME) cursor=0;
+            if(key==OD_KEY_END) cursor=value.size();
+            if(key==OD_KEY_DELETE && cursor<value.size()) value.erase(cursor,1);
+        } else if(key==27 || key==3) return {};
+        else if(key=='\r' || key=='\n') return std::filesystem::path(value).string();
+        else if(key=='\b' && cursor) value.erase(--cursor,1);
+        else if(key==21) { value.clear(); cursor=0; }
+        else if(key>=32 && (key<127 || key>=160)) value.insert(cursor++,1,char32_t(key));
+    }
+}
+
+struct MailDirectory {
+    const char *key;
+    const char *label;
+    std::string &path;
+    const char *update;
+};
+
+// Keep the draft on a typo. Only a valid directory or explicit NONE
+// changes the setting. An empty response leaves it alone.
+bool read_directory(MailDirectory &field,bool setup)
+{
+    auto draft=field.path;
+    bool retry=false;
+    for(;;) {
+        auto input=setup && !retry ? prompt(field.label) : edit_path(field.label,draft,retry);
+        if(input.empty() || input==field.path) return false;
+        if(field.key[0]=='N' && sqlite3_stricmp(input.c_str(),"NONE")==0) {
+            field.path.clear();
+            return true;
+        }
+        std::error_code error;
+        if(safe(input)==input && std::filesystem::is_directory(input,error)) {
+            field.path=std::filesystem::canonical(input).string();
+            return true;
+        }
+        draft=safe(input);
+        retry=true;
+    }
+}
+
+void choose_direct(MailSettings &settings)
+{
+    auto direct=prompt(std::string("Also accept inbound packets without a .msg? Y/N [")+
+                       (settings.direct ? "Y]" : "N]"));
+    if(!direct.empty()) {
+        require(direct.size()==1 && direct.find_first_of("YyNn")!=direct.npos,"choose Y or N");
+        settings.direct=direct=="Y" || direct=="y";
+    }
+}
+
+void choose_mailer(MailSettings &settings)
+{
+    std::cout<<"\nBoth .msg options request packet deletion after successful delivery.\n\n";
+    item("B","Binkley            .msg with ^ before the path in the subject");
+    item("F","FrontDoor/Attach   .msg with FLAGS KFS in the message body");
+    item("N","None               Leave packets for your automation");
+    auto choice=prompt("Outbound mailer ["+outbound_label(settings.mailer)+"]");
+    if(!choice.empty()) {
+        for(char &c:choice) c=char(std::toupper(static_cast<unsigned char>(c)));
+        if(choice=="F" || choice=="FRONTDOOR" || choice=="ATTACH" || choice=="FRONTDOOR/ATTACH") settings.mailer="FRONTDOOR";
+        else if(choice=="B" || choice=="BINKLEY") settings.mailer="BINKLEY";
+        else if(choice=="N" || choice=="NONE") settings.mailer="NONE";
+        else throw std::runtime_error("choose F, B or N");
+    }
+}
+
 void configure_mail(Database &dir)
 {
-    heading("FTN mail for this BBS");
-    std::cout<<"Enter NONE for netmail to exchange packets without any .msg files.\n";
     auto settings=mail_settings(dir);
-    const bool configured=!settings.inbound.empty();
-    const char *labels[]={"Inbound game packets","Outbound game packets","FTN netmail directory or NONE"};
-    std::string *paths[]={&settings.inbound,&settings.outbound,&settings.netmail};
-    for(int i=0;i<3;++i) {
-        auto &path=*paths[i];
-        std::string label=labels[i];
-        if(configured) label+=" ["+(path.empty() ? "NONE" : safe(path))+"]";
-        auto input=prompt(label);
-        if(input.empty()) {
-            if(!configured) return;
-        } else if(i==2 && sqlite3_stricmp(input.c_str(),"NONE")==0) {
-            path.clear();
+    MailDirectory fields[]={
+        {"I","Inbound game packets",settings.inbound,"UPDATE ftn_settings SET inbound=stored_path(?)"},
+        {"O","Outbound game packets",settings.outbound,"UPDATE ftn_settings SET outbound=stored_path(?)"},
+        {"N","FTN netmail directory or NONE",settings.netmail,"UPDATE ftn_settings SET netmail=stored_path(?)"}
+    };
+    if(settings.inbound.empty()) {
+        heading("FTN mail for this BBS");
+        std::cout<<"Enter NONE for netmail to exchange packets without any .msg files.\n";
+        for(auto &field:fields) if(!read_directory(field,true)) return;
+        if(!settings.netmail.empty()) {
+            choose_direct(settings);
+            choose_mailer(settings);
         } else {
-            require(safe(input)==input && std::filesystem::is_directory(input),"choose an existing directory");
-            path=std::filesystem::canonical(input).string();
+            settings.direct=true;
+            settings.mailer="NONE";
         }
+        dir.query("INSERT INTO ftn_settings VALUES(1,stored_path(?),stored_path(?),"
+                  "CASE WHEN ?3<>'' THEN stored_path(?3) END,?4,?5)",
+                  {settings.inbound,settings.outbound,settings.netmail,int(settings.direct),settings.mailer});
+        return;
     }
-    if(settings.netmail.empty()) {
-        settings.direct=true;
-        settings.mailer="NONE";
-    } else {
-        auto direct=prompt(std::string("Also accept inbound packets without a .msg? Y/N [")+
-                           (settings.direct ? "Y]" : "N]"));
-        if(!direct.empty()) {
-            require(direct.size()==1 && direct.find_first_of("YyNn")!=direct.npos,"choose Y or N");
-            settings.direct=direct=="Y" || direct=="y";
+
+    for(;;) {
+        heading("FTN mail for this BBS");
+        for(const auto &field:fields) {
+            item(field.key,field.label);
+            std::cout<<"    "<<(field.path.empty() ? "NONE" : safe(field.path))<<"\n";
         }
-        std::cout<<"\nBoth .msg options request packet deletion after successful delivery.\n\n";
-        item("B","Binkley            .msg with ^ before the path in the subject");
-        item("F","FrontDoor/Attach   .msg with FLAGS KFS in the message body");
-        item("N","None               Leave packets for your automation");
-        auto choice=prompt("Outbound mailer ["+outbound_label(settings.mailer)+"]");
-        if(!choice.empty()) {
-            for(char &c:choice) c=char(std::toupper(static_cast<unsigned char>(c)));
-            if(choice=="F" || choice=="FRONTDOOR" || choice=="ATTACH" || choice=="FRONTDOOR/ATTACH") settings.mailer="FRONTDOOR";
-            else if(choice=="B" || choice=="BINKLEY") settings.mailer="BINKLEY";
-            else if(choice=="N" || choice=="NONE") settings.mailer="NONE";
-            else throw std::runtime_error("choose F, B or N");
+        if(!settings.netmail.empty()) {
+            item("D",settings.direct ? "Direct pickup allowed" : "Require inbound .msg");
+            item("M","Outbound mailer ["+outbound_label(settings.mailer)+"]");
+        } else std::cout<<"Direct pickup only. Set a netmail directory to enable .msg delivery.\n";
+        item("Q","Back");
+        auto choice=prompt("Edit one setting (changes save immediately)");
+        if(choice.empty() || choice=="q" || choice=="Q") return;
+        if(choice.size()!=1) continue;
+        char key=char(std::toupper(static_cast<unsigned char>(choice[0])));
+        auto field=std::find_if(std::begin(fields),std::end(fields),
+                                [key](const auto &f){ return *f.key==key; });
+        if(field!=std::end(fields)) {
+            if(!read_directory(*field,false)) continue;
+            if(field->path.empty()) dir.exec("UPDATE ftn_settings SET netmail=NULL,direct=1,mailer='NONE'");
+            else dir.query(field->update,{field->path});
+        } else if(!settings.netmail.empty() && key=='D') {
+            choose_direct(settings);
+            dir.query("UPDATE ftn_settings SET direct=?",{int(settings.direct)});
+        } else if(!settings.netmail.empty() && key=='M') {
+            choose_mailer(settings);
+            dir.query("UPDATE ftn_settings SET mailer=?",{settings.mailer});
         }
+        settings=mail_settings(dir);
     }
-    dir.query("INSERT INTO ftn_settings VALUES(1,stored_path(?),stored_path(?),"
-              "CASE WHEN ?3<>'' THEN stored_path(?3) END,?4,?5) ON CONFLICT(id) DO UPDATE SET "
-              "inbound=excluded.inbound,outbound=excluded.outbound,netmail=excluded.netmail,"
-              "direct=excluded.direct,mailer=excluded.mailer",
-              {settings.inbound,settings.outbound,settings.netmail,int(settings.direct),settings.mailer});
 }
 void add_league(Database &dir,std::string &selected,char mode)
 {
